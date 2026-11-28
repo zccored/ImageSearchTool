@@ -332,6 +332,46 @@ def publish_after_distribution(index_prefix: str, total_dir: str,
             "total_dir": total_dir}
 
 
+def resolve_total_prefix(start: str) -> str:
+    r"""从总索引目录/分发节点/图库根找到总索引前缀。
+
+    选中 D:\kemono 时，node marker 的 index_prefix 指向 C 盘总索引；
+    选中 C:\...\ImageGalleryTemp 时，查其 .gallery_index/federation.json。
+    """
+    p = os.path.abspath(start)
+    if os.path.isfile(p):
+        raw = read_marker(p)
+        if raw and raw.get("index_prefix"):
+            return _resolve(raw["index_prefix"], os.path.dirname(p))
+        p = os.path.dirname(p)
+    raw = read_marker(p)
+    if raw and raw.get("index_prefix"):
+        return _resolve(raw["index_prefix"], p)
+    for cand in (os.path.join(p, TOTAL_NAME),
+                 os.path.join(p, ".gallery_index", TOTAL_NAME)):
+        if os.path.isfile(cand):
+            try:
+                with open(cand, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                ip = data.get("total_index_prefix") or data.get("prefix")
+                if ip:
+                    return _resolve(ip, os.path.dirname(cand))
+            except Exception:
+                pass
+    # 直接选 .gallery_index 目录
+    if os.path.basename(p).lower() == ".gallery_index":
+        f = os.path.join(p, TOTAL_NAME)
+        if os.path.isfile(f):
+            try:
+                with open(f, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                if data.get("total_index_prefix"):
+                    return _resolve(data["total_index_prefix"], p)
+            except Exception:
+                pass
+    return ""
+
+
 def filter_hits(total_or_start: str, prefix: str, hits: Iterable[Tuple]) -> Tuple[List[Tuple], int]:
     """过滤掉路径已不存在的命中；hits 元组第 1 项为 path。"""
     out, dropped = [], 0

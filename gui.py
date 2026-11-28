@@ -1804,6 +1804,17 @@ class App:
         d = filedialog.askdirectory(title="选择图库目录")
         if d:
             self.dir_var.set(d)
+            # 联邦插件：选到分发盘/总索引目录时，自动使用总索引前缀
+            try:
+                from hybrid_search.federation import resolve_total_prefix
+                p = resolve_total_prefix(d)
+                if p:
+                    self.prefix = p
+                    ent = self.entries.get("prefix")
+                    if ent:
+                        ent[0].set(p)
+            except Exception:
+                pass
 
     def _on_scan_options(self):
         pass  # 选项变化不影响布局，扫描时再读
