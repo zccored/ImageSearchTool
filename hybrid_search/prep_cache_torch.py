@@ -27,7 +27,8 @@ DIR_U16 = "prep_cache_torch_u16"
 
 
 def _sig_of(model: str, side: int, crop: int, dtype: str) -> str:
-    raw = f"{model}|resize{side}|crop{crop}|torch|{dtype}|v1".encode("utf-8")
+    # v2: 旧缓存可能来自不同预处理/后端，必须整体失效，避免错误特征入索引
+    raw = f"{model}|resize{side}|crop{crop}|torch|{dtype}|v2".encode("utf-8")
     return hashlib.sha1(raw).hexdigest()[:16]
 
 
