@@ -1532,24 +1532,6 @@ class App:
                        "openvino_device", "auto",
                        tooltip="auto：NAS 的 Intel iGPU 用 GPU，找不到则 CPU；\n"
                                "本机有 CUDA 时 auto 仍优先 torch，不会误选 UHD 核显。")
-        self._add_check(page_build, "构建后分发图库（默认关闭）",
-                        "distribute", False,
-                        tooltip="建库完成后把临时图库图片迁移到下面填写的目标盘；\n"
-                                "所有文件移动成功后才重写索引路径，失败会回滚。")
-        self._add_text(page_build, "分发目标(路径=权重;多个用;分隔)",
-                       "distribute_targets", "",
-                       tooltip="示例：Z:\\gallery_a=1;Y:\\gallery_b=1\n"
-                               "权重越大分到越多文件；留空则不分发。")
-        self._add_check(page_build, "启用图库联邦/链式索引（插件，默认关闭）",
-                        "federation", False,
-                        tooltip="分发盘根目录写 node marker；从任一节点可发现同链图库；\n"
-                                "总索引目录写 federation.json，可一次校验/断开缺失盘区域。")
-        self._add_text(page_build, "总索引目录(联邦插件，可空)",
-                       "federation_total_dir", "",
-                       tooltip="留空=索引前缀所在目录；建议放在 C 的 .gallery_index 下。")
-        self._add_text(page_build, "联邦节点 ID(可选)",
-                       "federation_node_id", "",
-                       tooltip="例如 disk-D-kemono；留空自动生成。")
         self._add_check(page_build, "断点特征检查点(中断后可跳过已完成特征)",
                         "feature_checkpoint", True,
                         tooltip="全量建库中断后，下一次同路径重建可直接复用已完成的\n"
@@ -1785,7 +1767,6 @@ class App:
                         self.prefix = prefix if prefix else self._auto_prefix()
                     else:
                         setattr(cfg, target, raw)
-            cfg.distribute_source = self.dir_var.get().strip()
             if require_prefix and not self.prefix:
                 raise ValueError("请先填写“索引前缀”或选择图库目录后自动生成")
             return cfg
@@ -1804,17 +1785,6 @@ class App:
         d = filedialog.askdirectory(title="选择图库目录")
         if d:
             self.dir_var.set(d)
-            # 联邦插件：选到分发盘/总索引目录时，自动使用总索引前缀
-            try:
-                from hybrid_search.federation import resolve_total_prefix
-                p = resolve_total_prefix(d)
-                if p:
-                    self.prefix = p
-                    ent = self.entries.get("prefix")
-                    if ent:
-                        ent[0].set(p)
-            except Exception:
-                pass
 
     def _on_scan_options(self):
         pass  # 选项变化不影响布局，扫描时再读
@@ -2659,13 +2629,8 @@ class App:
             "prep_cache": True,
             "prep_cache_dtype": "u16",
             "feature_checkpoint": True,
-            "distribute": False,
-            "distribute_targets": "",
             "backend": "auto",
             "openvino_device": "auto",
-            "federation": False,
-            "federation_total_dir": "",
-            "federation_node_id": "",
             "dedup": True,
             "tile_backend": "auto",
             "tile_mp_workers": 0,
