@@ -155,9 +155,17 @@ class OpenVINOExtractor:
             else:
                 arr = torch.stack(tensors, dim=0).detach().cpu().numpy()
             arr = np.ascontiguousarray(arr, dtype=np.float32)
-            cm = self._compile(arr.shape[0])
+            n = int(arr.shape[0])
+            # OpenVINO 对 batch 形状敏感；统一补齐到固定批，避免 dedup/尾批
+            # 触发不同 batch 的重复编译（实测每次 4~6 秒）。
+            target = int(self.batch) if n <= int(self.batch) else n
+            target = max(1, target)
+            if n < target:
+                pad = np.zeros((target - n, 3, 224, 224), dtype=np.float32)
+                arr = np.concatenate([arr, pad], axis=0)
+            cm = self._compile(target)
             out = cm([arr])
-            return np.asarray(out[cm.outputs[0]], dtype=np.float32)
+            return np.asarray(out[cm.outputs[0]][:n], dtype=np.float32)
         except Exception as e:  # noqa: BLE001
             LOGGER.warning("OpenVINO 批次前向失败（%d 张）: %r", len(tensors), e)
             return None
