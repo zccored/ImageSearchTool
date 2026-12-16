@@ -208,11 +208,11 @@ def _mk_progress(a: argparse.Namespace, total_phases: int):
     return CliPhaseProgress(total_phases=total_phases)
 
 
-def _sync_disk_split(prefix: str) -> None:
+def _sync_disk_split(prefix: str, incremental: bool = False) -> None:
     """可选分盘插件：构建/增量后复制文件；模块缺失时无动作。"""
     try:
         from .disk_split import sync_after_index
-        rep = sync_after_index(prefix, force=True)
+        rep = sync_after_index(prefix, force=True, incremental=incremental)
         if rep:
             LOGGER.info("分盘同步：%r", rep)
     except ImportError:
@@ -229,7 +229,7 @@ def cmd_build(cfg: Config, a: argparse.Namespace) -> int:
     try:
         n = eng.build(a.prefix, a.img_dir, limit=_val(a, "limit"),
                       force=a.force, progress=p)
-        _sync_disk_split(a.prefix)
+        _sync_disk_split(a.prefix, incremental=False)
     except FileExistsError as e:
         LOGGER.error("%s", e)
         if p:
@@ -254,7 +254,7 @@ def cmd_add(cfg: Config, a: argparse.Namespace) -> int:
     p = _mk_progress(a, phases)
     try:
         eng.add(a.prefix, a.img_dir, limit=_val(a, "limit"), progress=p)
-        _sync_disk_split(a.prefix)
+        _sync_disk_split(a.prefix, incremental=True)
     finally:
         if p:
             p.finish()

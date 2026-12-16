@@ -40,6 +40,7 @@ def manifest_path(prefix: str) -> str:
 def _default_config(prefix: str = "") -> dict:
     return {"version": VERSION, "enabled": False, "locked": False,
             "targets": [], "source_root": source_root(prefix) if prefix else "",
+            "hot_target": "",
             "delete_source": False,
             "last_scan": "", "last_sync": "", "copied": 0, "skipped": 0}
 
@@ -71,6 +72,10 @@ def load_config(prefix: str) -> dict:
         LOGGER.warning("分盘配置读取失败：%r", e)
     cfg["targets"] = [os.path.abspath(str(x)) for x in
                       (cfg.get("targets") or []) if str(x).strip()]
+    hot = os.path.abspath(str(cfg.get("hot_target") or "")) if cfg.get("hot_target") else ""
+    if hot not in cfg["targets"]:
+        hot = cfg["targets"][0] if cfg["targets"] else ""
+    cfg["hot_target"] = hot
     if not cfg.get("source_root"):
         cfg["source_root"] = source_root(prefix)
     return cfg
@@ -207,11 +212,13 @@ def _rewrite_path_arrays(prefix: str, mapping: dict) -> int:
 
 # ------------------------------------------------------------------ 复制同步
 def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]] = None,
-                     force: bool = False) -> Optional[dict]:
-    """把索引引用的主盘文件复制到全部分盘目录。
+                     force: bool = False, incremental: bool = False) -> Optional[dict]:
+    """把索引引用的主盘文件复制到分盘目录。
 
-    默认只复制；delete_source=True 时，只有全部目标复制/校验成功才删除原图，
-    并把 paths/fine_paths 指向第一个分盘。索引文件本身始终留在主盘。
+    incremental=False（全量构建）：复制到全部分盘；
+    incremental=True（增量）：新图片只写入热索引（列表第一项）；
+    默认只复制；delete_source=True 时，只有本次目标复制/校验成功才删除原图，
+    并把 paths/fine_paths 指向热分盘。索引文件本身始终留在主盘。
     """
     cfg = load_config(prefix)
     if not cfg.get("enabled"):
@@ -227,10 +234,15 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
     root = cfg.get("source_root") or source_root(prefix)
     if not paths:
         return {"copied": 0, "skipped": 0, "total": 0}
-    targets = [t for t in targets if not _overlaps(t, root)]
-    if not targets:
+    targets_all = [t for t in targets if not _overlaps(t, root)]
+    if not targets_all:
         LOGGER.warning("分盘目标与主图库重叠，已全部忽略")
         return None
+    hot = cfg.get("hot_target") or targets_all[0]
+    if hot not in targets_all:
+        hot = targets_all[0]
+    # 增量只写热盘；全量仍复制到全部分盘
+    targets = [hot] if incremental else targets_all
     for t in targets:
         os.makedirs(t, exist_ok=True)
     copied = skipped = missing = conflict = 0
@@ -243,7 +255,7 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
         rel = _safe_rel(src, root)
         # 已经位于分盘（上次删除原图后重写过的索引）→ 视为已分发
         if not rel:
-            on_target = any(_safe_rel(src, t) for t in targets)
+            on_target = any(_safe_rel(src, t) for t in targets_all)
             if on_target:
                 skipped += len(targets)
                 continue
@@ -298,7 +310,7 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
     delete_aborted = False
     if cfg.get("delete_source"):
         if delete_candidates and bad_sources == 0 and missing == 0 and conflict == 0:
-            mapping = {os.path.abspath(src): os.path.join(targets[0], rel)
+            mapping = {os.path.abspath(src): os.path.join(hot, rel)
                        for src, rel in delete_candidates}
             try:
                 rewritten = _rewrite_path_arrays(prefix, mapping)
@@ -329,7 +341,9 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
            "missing": missing, "conflict": conflict,
            "deleted": deleted, "rewritten": rewritten,
            "delete_aborted": delete_aborted,
-           "targets": targets, "locked": True}
+           "targets": targets, "all_targets": targets_all,
+           "hot_target": hot, "incremental": bool(incremental),
+           "locked": True}
     LOGGER.info("分盘同步完成：复制 %d / 跳过 %d / 缺失 %d / 冲突 %d / 删除 %d",
                 copied, skipped, missing, conflict, deleted)
     return rep
@@ -368,6 +382,9 @@ def attach_ui(app, notebook) -> None:
     btn_del = ttk.Button(row, text="移除", width=5,
                          command=lambda: _on_remove(app))
     btn_del.pack(side="left", padx=(4, 0))
+    btn_hot = ttk.Button(row, text="置顶", width=5,
+                         command=lambda: _on_set_hot(app))
+    btn_hot.pack(side="left", padx=(4, 0))
 
     # 下方分盘列表（带横纵滚动条；无目录/未启用时整表灰色）
     wrap = ttk.Frame(frame)
@@ -387,6 +404,9 @@ def attach_ui(app, notebook) -> None:
     wrap.columnconfigure(0, weight=1)
     wrap.rowconfigure(0, weight=1)
     tv.tag_configure("gray", foreground="#888888")
+    tv.tag_configure("hot", background="#3b2f16", foreground="#ffd166")
+    tv.bind("<ButtonPress-1>", lambda e: _drag_start(app, e))
+    tv.bind("<ButtonRelease-1>", lambda e: _drag_drop(app, e))
     app.disk_split_tree = tv
     app.disk_split_status = tk.StringVar(value="分盘：未启用")
     ttk.Label(frame, textvariable=app.disk_split_status,
@@ -400,9 +420,11 @@ def attach_ui(app, notebook) -> None:
     app.disk_split_lock_btn = ttk.Button(bottom, text="解锁索引",
                                          command=lambda: _on_unlock(app))
     app.disk_split_lock_btn.pack(side="left", padx=(6, 0))
-    app.disk_split_buttons = (btn_pick, btn_del, app.disk_split_sync_btn,
+    app.disk_split_buttons = (btn_pick, btn_del, btn_hot,
+                              app.disk_split_sync_btn,
                               app.disk_split_lock_btn)
     app.disk_split_targets = []
+    app.disk_split_hot_target = ""
     app.disk_split_locked = False
     refresh_ui(app)
 
@@ -420,6 +442,13 @@ def refresh_ui(app) -> None:
     except Exception:
         pass
     app.disk_split_targets = list(cfg.get("targets") or [])
+    hot = cfg.get("hot_target") or (app.disk_split_targets[0]
+                                    if app.disk_split_targets else "")
+    if hot in app.disk_split_targets:
+        # 热索引始终置顶显示
+        app.disk_split_targets = [hot] + [
+            x for x in app.disk_split_targets if x != hot]
+    app.disk_split_hot_target = hot
     app.disk_split_locked = bool(cfg.get("locked"))
     enabled = bool(cfg.get("enabled"))
     try:
@@ -430,11 +459,13 @@ def refresh_ui(app) -> None:
         app.disk_split_tree.insert("", "end", values=("（无分盘目录）", ""),
                                    tags=("gray",))
     else:
-        for t in app.disk_split_targets:
-            state = "正常" if os.path.isdir(t) else "缺失"
-            app.disk_split_tree.insert(
-                "", "end", values=(t, state),
-                tags=() if (enabled and state == "正常") else ("gray",))
+        for idx, t in enumerate(app.disk_split_targets):
+            state = "热索引" if idx == 0 else (
+                "正常" if os.path.isdir(t) else "缺失")
+            tags = ("hot",) if (idx == 0 and enabled) else (
+                () if (enabled and state == "正常") else ("gray",))
+            app.disk_split_tree.insert("", "end", values=(t, state),
+                                       tags=tags)
     if not enabled:
         status = "分盘：未启用"
     elif app.disk_split_locked:
@@ -458,13 +489,15 @@ def refresh_ui(app) -> None:
             state=("normal" if (enabled and not app.disk_split_locked)
                    else "disabled"))
     if enabled and getattr(app, "disk_split_delete_var", None) is not None:
+        hot_name = os.path.basename(app.disk_split_hot_target.rstrip("\\/"))
         app.disk_split_status.set(
             app.disk_split_status.get() +
+            (" / 热盘:" + hot_name if hot_name else "") +
             (" / 删除原图:开" if app.disk_split_delete_var.get()
              else " / 删除原图:关"))
     if app.disk_split_locked:
         # 锁定后禁止改目录，必须先解锁
-        for b in getattr(app, "disk_split_buttons", ())[:2]:
+        for b in getattr(app, "disk_split_buttons", ())[:3]:
             b.configure(state="disabled")
         app.disk_split_sync_btn.configure(state="normal")
 
@@ -485,6 +518,10 @@ def _save(app):
     cfg = load_config(p)
     cfg["enabled"] = bool(app.disk_split_enabled.get())
     cfg["targets"] = list(app.disk_split_targets)
+    hot = getattr(app, "disk_split_hot_target", "")
+    if hot not in app.disk_split_targets:
+        hot = app.disk_split_targets[0] if app.disk_split_targets else ""
+    cfg["hot_target"] = hot
     cfg["delete_source"] = bool(app.disk_split_delete_var.get())
     cfg["locked"] = bool(app.disk_split_locked)
     try:
@@ -513,6 +550,50 @@ def _on_toggle(app):
                                  else "已关闭"))
 
 
+def _on_set_hot(app, target=None):
+    """把指定分盘置顶并设为热索引；仅解锁后可改。"""
+    if not app.disk_split_enabled.get() or app.disk_split_locked:
+        return
+    if target is None:
+        tree = app.disk_split_tree
+        sel = tree.selection()
+        if not sel:
+            return
+        target = str(tree.item(sel[0], "values")[0])
+    if target not in app.disk_split_targets:
+        return
+    app.disk_split_targets = [target] + [
+        t for t in app.disk_split_targets if t != target]
+    app.disk_split_hot_target = target
+    _save(app)
+    refresh_ui(app)
+    app._log("分盘热索引：" + target)
+
+
+def _drag_start(app, event):
+    tv = app.disk_split_tree
+    app._disk_split_drag = (tv.identify_row(event.y), event.y)
+
+
+def _drag_drop(app, event):
+    tv = app.disk_split_tree
+    state = getattr(app, "_disk_split_drag", None)
+    app._disk_split_drag = None
+    if not state or not app.disk_split_enabled.get() or app.disk_split_locked:
+        return
+    iid, y0 = state
+    if not iid or abs(event.y - y0) < 4:
+        return
+    first = (tv.get_children() or [None])[0]
+    if not first or iid == first:
+        return
+    # 松开在列表顶部附近才置顶，避免普通点击误触
+    top = tv.bbox(first)
+    if top and event.y <= top[1] + top[3] + 2:
+        target = str(tv.item(iid, "values")[0])
+        _on_set_hot(app, target)
+
+
 def _on_toggle_delete(app):
     p = _prefix_or_warn(app)
     if not p or not app.disk_split_enabled.get() or app.disk_split_locked:
@@ -539,6 +620,8 @@ def _on_add(app):
     if d in app.disk_split_targets:
         messagebox.showinfo("分盘", "该目录已经在列表中")
         return
+    if not app.disk_split_targets:
+        app.disk_split_hot_target = d
     app.disk_split_targets.append(d)
     _save(app)
     refresh_ui(app)
@@ -553,6 +636,9 @@ def _on_remove(app):
         return
     drop = {str(tree.item(i, "values")[0]) for i in sel}
     app.disk_split_targets = [t for t in app.disk_split_targets if t not in drop]
+    if app.disk_split_hot_target in drop or app.disk_split_hot_target not in app.disk_split_targets:
+        app.disk_split_hot_target = (app.disk_split_targets[0]
+                                     if app.disk_split_targets else "")
     _save(app)
     refresh_ui(app)
 

@@ -1090,7 +1090,8 @@ class SearchService:
                 # 可选分盘插件：索引落盘后复制到分盘目录（不移动、不改路径）
                 try:
                     from .disk_split import sync_after_index
-                    rep = sync_after_index(prefix, force=True)
+                    rep = sync_after_index(prefix, force=True,
+                                            incremental=(action == "add"))
                     if rep and prof:
                         prof.mark("分盘复制完成", 复制=rep.get("copied", 0))
                 except ImportError:
