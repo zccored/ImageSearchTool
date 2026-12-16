@@ -208,6 +208,19 @@ def _mk_progress(a: argparse.Namespace, total_phases: int):
     return CliPhaseProgress(total_phases=total_phases)
 
 
+def _sync_disk_split(prefix: str) -> None:
+    """可选分盘插件：构建/增量后复制文件；模块缺失时无动作。"""
+    try:
+        from .disk_split import sync_after_index
+        rep = sync_after_index(prefix, force=True)
+        if rep:
+            LOGGER.info("分盘同步：%r", rep)
+    except ImportError:
+        pass
+    except Exception as e:                                  # noqa: BLE001
+        LOGGER.warning("分盘同步失败（索引已保留）：%r", e)
+
+
 def cmd_build(cfg: Config, a: argparse.Namespace) -> int:
     eng = HybridEngine(cfg)
     # 需 ResNet 时融合建库（fused），否则纯粗筛 —— 均为单阶段进度
@@ -216,6 +229,7 @@ def cmd_build(cfg: Config, a: argparse.Namespace) -> int:
     try:
         n = eng.build(a.prefix, a.img_dir, limit=_val(a, "limit"),
                       force=a.force, progress=p)
+        _sync_disk_split(a.prefix)
     except FileExistsError as e:
         LOGGER.error("%s", e)
         if p:
@@ -240,6 +254,7 @@ def cmd_add(cfg: Config, a: argparse.Namespace) -> int:
     p = _mk_progress(a, phases)
     try:
         eng.add(a.prefix, a.img_dir, limit=_val(a, "limit"), progress=p)
+        _sync_disk_split(a.prefix)
     finally:
         if p:
             p.finish()

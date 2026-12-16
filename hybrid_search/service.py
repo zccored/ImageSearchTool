@@ -1087,6 +1087,16 @@ class SearchService:
                 if action == "build":
                     kw["force"] = force
                 n = (eng.build if action == "build" else eng.add)(prefix, **kw)
+                # 可选分盘插件：索引落盘后复制到分盘目录（不移动、不改路径）
+                try:
+                    from .disk_split import sync_after_index
+                    rep = sync_after_index(prefix, force=True)
+                    if rep and prof:
+                        prof.mark("分盘复制完成", 复制=rep.get("copied", 0))
+                except ImportError:
+                    pass
+                except Exception as e:                        # noqa: BLE001
+                    LOGGER.warning("分盘同步失败（索引已保留）：%r", e)
                 if prof:
                     # op 返回即代表“特征提取 + 落盘”全部结束（engine 内部有
                     # save/done 阶段边界事件，这里再补一条终结打点）

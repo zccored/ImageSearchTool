@@ -1622,6 +1622,13 @@ class App:
         ttk.Label(page_search, text=hint, foreground="#999999", justify="left",
                   font=("Microsoft YaHei UI", 8)).pack(anchor="w", pady=6)
 
+        # 插件：分盘页签（模块不存在时自动跳过，无硬依赖）
+        try:
+            from hybrid_search import disk_split
+            disk_split.attach_ui(self, nb)
+        except Exception:
+            pass
+
     # ---------- 参数控件工厂 ----------
     def _row(self, parent, label: str) -> ttk.Frame:
         f = ttk.Frame(parent)
@@ -1799,6 +1806,16 @@ class App:
             return
         if not self.prefix:
             self.prefix = self._auto_prefix()
+        # 分盘插件：已启用时扫描总索引 paths.npy，而不是递归遍历图库
+        try:
+            from hybrid_search import disk_split
+            if disk_split.scan_available(self.prefix):
+                self._set_busy(True, f"正在按总索引扫描 {d} …")
+                threading.Thread(target=self._scan_index_worker,
+                                 args=(self.prefix,), daemon=True).start()
+                return
+        except ImportError:
+            pass
         self._set_busy(True, f"正在扫描 {d} …")
         threading.Thread(target=self._scan_worker,
                          args=(d, cfg, self.recursive_var.get(),
@@ -1809,6 +1826,25 @@ class App:
         self._set_busy(True, busy)
         threading.Thread(target=fn, args=args, kwargs=kwargs,
                          daemon=True).start()
+
+    def _scan_index_worker(self, prefix: str):
+        """分盘扫描：只读总索引 paths.npy，并锁定分盘配置。"""
+        try:
+            from hybrid_search import disk_split
+            from collections import Counter
+            import time as _time
+            t0 = _time.time()
+            paths = disk_split.scan_index_paths(prefix)
+            if not paths:
+                raise RuntimeError("总索引里没有可用图片（或分盘都不可读）")
+            cnt = Counter(os.path.splitext(p)[1].lower() for p in paths)
+            self.q.put(("scan_done", {
+                "paths": paths, "count": len(paths), "broken": 0,
+                "elapsed": _time.time() - t0,
+                "formats": dict(cnt.most_common()),
+            }))
+        except Exception as e:                              # noqa: BLE001
+            self.q.put(("error", (str(e), "", "分盘索引扫描失败")))
 
     def _scan_worker(self, d: str, cfg: Config, recursive: bool, verify: bool):
         """扫描（过滤 / 扩展名统计 / 可解码校验都在服务层做）。"""
@@ -2116,6 +2152,11 @@ class App:
         paths = self.svc.indexed_paths(self.prefix)
         if paths:
             self.indexed_set = set(paths)
+        try:
+            from hybrid_search import disk_split
+            disk_split.refresh_ui(self)
+        except Exception:
+            pass
 
     # ==================================================================
     # 右区：图片列表 / 检索
@@ -2453,6 +2494,14 @@ class App:
                     self._last_phase_boundary[task_id] = phase
                 elif kind == "scan_done":
                     self._on_scan_done(msg[1])
+                elif kind == "disk_split_done":
+                    self._set_busy(False, "分盘同步完成")
+                    try:
+                        from hybrid_search import disk_split
+                        disk_split.refresh_ui(self)
+                    except Exception:
+                        pass
+                    self._log("分盘同步完成：" + str(msg[1]))
                 elif kind == "indexed":
                     self._on_index_done(msg[1])
                 elif kind == "search_done":
