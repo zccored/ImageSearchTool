@@ -191,6 +191,19 @@ class ScrollFrame(ttk.Frame):
         self.canvas.itemconfigure(self._win, width=e.width)
 
     def _on_wheel(self, e):
+        # 多个可滚动区同时绑定时，只滚鼠标所在容器
+        try:
+            w = self.winfo_containing(e.x_root, e.y_root)
+        except Exception:
+            w = None
+        inside = False
+        while w is not None:
+            if w is self:
+                inside = True
+                break
+            w = getattr(w, "master", None)
+        if not inside:
+            return
         self.canvas.yview_scroll(-1 * (e.delta // 120), "units")
 
 
@@ -1480,17 +1493,27 @@ class App:
     # ------------------------------------------------------------------
     # 左侧参数页（全部做成输入控件）
     # ------------------------------------------------------------------
+    def _scrollable_param_page(self, nb, title):
+        """左栏参数页：内容超出时纵向滚动，避免控件被裁掉。"""
+        host = ScrollFrame(nb)
+        nb.add(host, text=title)
+        try:
+            host.canvas.configure(background="#f0f0f0",
+                                  yscrollincrement=20)
+        except Exception:
+            pass
+        page = ttk.Frame(host.inner, padding=8)
+        page.pack(fill="both", expand=True)
+        return page
+
     def _build_param_pages(self, parent):
         nb = ttk.Notebook(parent)
         nb.pack(fill="both", expand=True)
         self.entries: dict = {}
 
-        page_build = ttk.Frame(nb, padding=8)
-        nb.add(page_build, text="建库参数")
-        page_search = ttk.Frame(nb, padding=8)
-        nb.add(page_search, text="检索参数")
-        page_tile = ttk.Frame(nb, padding=8)
-        nb.add(page_tile, text="瓦片与性能")
+        page_build = self._scrollable_param_page(nb, "建库参数")
+        page_search = self._scrollable_param_page(nb, "检索参数")
+        page_tile = self._scrollable_param_page(nb, "瓦片与性能")
 
         self._add_int(page_build, "指纹边长(像素,平方)", "coarse_size", 64, 8, 256,
                       tooltip="二值指纹尺寸：64 → 64×64=4096bit/张")
