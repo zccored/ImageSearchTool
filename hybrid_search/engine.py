@@ -251,7 +251,10 @@ class HybridEngine:
             LOGGER.info("特征提取完成：新增 %d 张", added)
             _phase(progress, added, added, "save")
             if old_has_fine:
-                base = np.asarray(self._fine_feats)
+                # 必须拷贝：np.asarray(memmap) 仍会持有旧 fine.npy 的映射；
+                # 后面的 release_fine() 清掉引擎引用后，base 仍会让 Windows
+                # 无法替换 gallery.fine.npy，导致增量保存 WinError 5。
+                base = np.array(self._fine_feats, dtype=np.float32, copy=True)
                 if getattr(self, "_whiten", None) is not None:
                     # 增量必须基于磁盘上的原始特征；否则会把白化旧行与原始新行
                     # 拼成混合空间。侧车随之作废，完成后再 whiten 重建。

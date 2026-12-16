@@ -1919,6 +1919,26 @@ class App:
         if not self._index_exists():
             messagebox.showwarning("提示", "索引不存在，请先“全部入库并建索引”")
             return
+        # 分盘模式下普通扫描走的是索引内容，不会发现同目录新增文件；
+        # 增量必须重新扫描实际目录，否则新增图片会被跳过。
+        try:
+            from hybrid_search import disk_split
+            split_mode = disk_split.scan_available(self.prefix)
+        except Exception:
+            split_mode = False
+        if split_mode:
+            d = self.dir_var.get().strip()
+            if not d or not os.path.isdir(d):
+                messagebox.showwarning("提示", "请先选择有效的图库目录")
+                return
+            self._reset_viz()
+            title = "增量入库（自动去重）"
+            self._run_cmd(f"{title} …（操作期间请勿重复点击）",
+                          self._add_rescan_worker, self.prefix, d, cfg,
+                          self.perf_build_var.get(), self._viz_visible(),
+                          self.recursive_var.get(), self.verify_var.get(),
+                          title)
+            return
         self._reset_viz()
         title = "增量入库（自动去重）"
         self._run_cmd(f"{title} …（操作期间请勿重复点击）",
@@ -1926,6 +1946,16 @@ class App:
                       paths=list(self.all_images), cfg=cfg,
                       perf=self.perf_build_var.get(),
                       viz=self._viz_visible(), title=title)
+
+    def _add_rescan_worker(self, prefix, d, cfg, perf, viz, recursive,
+                           verify, title):
+        """分盘增量：先按真实目录重新扫描，再把结果交给 add_index。"""
+        data = self.svc.scan("add-rescan", d, recursive=recursive,
+                             verify=verify, cfg=cfg)
+        if not data:
+            return
+        self.svc.add_index("add", prefix, paths=list(data["paths"]), cfg=cfg,
+                           perf=perf, viz=viz, title=title)
 
     # ------------------------------------------------------------------
     # 索引引擎缓存 / 内存释放：全部在服务层（mmap 释放时机的唯一持有者）
