@@ -1,4 +1,4 @@
-# 分盘同步插件（可插拔，默认关闭）
+﻿# 分盘同步插件（可插拔，默认关闭）
 
 ## 行为
 
@@ -38,3 +38,4 @@
 ## 打包
 
 `image-search.spec` 已包含 `hybrid_search.disk_split` hidden import。
+

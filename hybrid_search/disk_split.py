@@ -40,6 +40,7 @@ def manifest_path(prefix: str) -> str:
 def _default_config(prefix: str = "") -> dict:
     return {"version": VERSION, "enabled": False, "locked": False,
             "targets": [], "source_root": source_root(prefix) if prefix else "",
+            "delete_source": False,
             "last_scan": "", "last_sync": "", "copied": 0, "skipped": 0}
 
 
@@ -178,14 +179,39 @@ def scan_index_paths(prefix: str, lock: bool = True) -> List[str]:
     return out
 
 
+def _rewrite_path_arrays(prefix: str, mapping: dict) -> int:
+    """把索引中的主盘路径替换为分盘路径；返回改写的文件数。"""
+    changed = 0
+    for suffix in (".paths.npy", ".fine_paths.npy"):
+        p = os.path.abspath(prefix) + suffix
+        if not os.path.isfile(p):
+            continue
+        arr = list(np.load(p, allow_pickle=True))
+        out = []
+        dirty = False
+        for x in arr:
+            old = str(x)
+            new = mapping.get(os.path.abspath(old))
+            if new:
+                out.append(new)
+                dirty = True
+            else:
+                out.append(old)
+        if dirty:
+            tmp = p + ".tmp.npy"
+            np.save(tmp, np.array(out, dtype=object), allow_pickle=True)
+            os.replace(tmp, p)
+            changed += 1
+    return changed
+
+
 # ------------------------------------------------------------------ 复制同步
 def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]] = None,
                      force: bool = False) -> Optional[dict]:
     """把索引引用的主盘文件复制到全部分盘目录。
 
-    - 不删除、不移动、不重写 paths/fine_paths；
-    - 目标已有同名文件时用索引 md5 校验：相同跳过，不同则跳过并告警；
-    - 完成后 locked=True，表示本次索引已经完成分盘校验。
+    默认只复制；delete_source=True 时，只有全部目标复制/校验成功才删除原图，
+    并把 paths/fine_paths 指向第一个分盘。索引文件本身始终留在主盘。
     """
     cfg = load_config(prefix)
     if not cfg.get("enabled"):
@@ -209,18 +235,29 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
         os.makedirs(t, exist_ok=True)
     copied = skipped = missing = conflict = 0
     total = len(paths)
+    delete_candidates = []
+    bad_sources = 0
     for i, src in enumerate(paths, 1):
         src = str(src)
+        src_abs = os.path.abspath(src)
         rel = _safe_rel(src, root)
+        # 已经位于分盘（上次删除原图后重写过的索引）→ 视为已分发
         if not rel:
-            LOGGER.warning("分盘跳过：路径不在主图库根下 %s", src)
+            on_target = any(_safe_rel(src, t) for t in targets)
+            if on_target:
+                skipped += len(targets)
+                continue
+            LOGGER.warning("分盘跳过：路径不在主图库或分盘根下 %s", src)
             missing += 1
+            bad_sources += 1
             continue
         if not os.path.isfile(src):
             LOGGER.warning("分盘跳过：主盘文件缺失 %s", src)
             missing += 1
+            bad_sources += 1
             continue
         md5 = md5s[i - 1] if i - 1 < len(md5s) else ""
+        source_ok = True
         for t in targets:
             dst = os.path.join(t, rel)
             try:
@@ -231,6 +268,7 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
                     # 同名但内容不同：不覆盖，避免破坏已有图库
                     LOGGER.warning("分盘目标已有不同内容，跳过：%s", dst)
                     conflict += 1
+                    source_ok = False
                     continue
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy2(src, dst)
@@ -242,6 +280,11 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
             except Exception as e:                          # noqa: BLE001
                 LOGGER.warning("分盘复制失败 %s -> %s: %r", src, dst, e)
                 conflict += 1
+                source_ok = False
+        if source_ok:
+            delete_candidates.append((src, rel))
+        else:
+            bad_sources += 1
         if progress:
             try:
                 progress(i, total)
@@ -250,16 +293,45 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
         if i % 128 == 0:
             LOGGER.info("分盘复制 %d/%d（复制 %d / 跳过 %d / 冲突 %d）",
                         i, total, copied, skipped, conflict)
+    deleted = 0
+    rewritten = 0
+    delete_aborted = False
+    if cfg.get("delete_source"):
+        if delete_candidates and bad_sources == 0 and missing == 0 and conflict == 0:
+            mapping = {os.path.abspath(src): os.path.join(targets[0], rel)
+                       for src, rel in delete_candidates}
+            try:
+                rewritten = _rewrite_path_arrays(prefix, mapping)
+                if rewritten < 1:
+                    raise IOError("索引路径数组未改写")
+                for src, _rel in delete_candidates:
+                    try:
+                        os.remove(src)
+                        deleted += 1
+                    except Exception as e:                  # noqa: BLE001
+                        LOGGER.warning("删除原文件失败 %s: %r", src, e)
+                LOGGER.info("分盘完成后删除原文件：%d 张；索引改写 %d 个数组",
+                            deleted, rewritten)
+            except Exception as e:                          # noqa: BLE001
+                delete_aborted = True
+                LOGGER.warning("删除原文件中止（索引未改写）：%r", e)
+        else:
+            delete_aborted = True
+            LOGGER.warning("删除原文件中止：复制/校验未全部成功（缺失 %d / 冲突 %d）",
+                           missing, conflict)
     cfg["locked"] = True
     cfg["last_sync"] = time.strftime("%Y-%m-%d %H:%M:%S")
     cfg["copied"] = int(copied)
     cfg["skipped"] = int(skipped)
+    cfg["deleted"] = int(deleted)
     save_config(prefix, cfg)
     rep = {"total": total, "copied": copied, "skipped": skipped,
            "missing": missing, "conflict": conflict,
+           "deleted": deleted, "rewritten": rewritten,
+           "delete_aborted": delete_aborted,
            "targets": targets, "locked": True}
-    LOGGER.info("分盘同步完成：复制 %d / 跳过 %d / 缺失 %d / 冲突 %d",
-                copied, skipped, missing, conflict)
+    LOGGER.info("分盘同步完成：复制 %d / 跳过 %d / 缺失 %d / 冲突 %d / 删除 %d",
+                copied, skipped, missing, conflict, deleted)
     return rep
 
 
@@ -279,6 +351,12 @@ def attach_ui(app, notebook) -> None:
                          variable=app.disk_split_enabled,
                          command=lambda: _on_toggle(app))
     cb.pack(side="left")
+    app.disk_split_delete_var = tk.BooleanVar(value=False)
+    app.disk_split_delete_cb = ttk.Checkbutton(
+        frame, text="构建索引完成后删除原文件。",
+        variable=app.disk_split_delete_var,
+        command=lambda: _on_toggle_delete(app))
+    app.disk_split_delete_cb.pack(anchor="w", pady=(4, 0))
 
     # 选择目录
     row = ttk.Frame(frame)
@@ -338,6 +416,7 @@ def refresh_ui(app) -> None:
     cfg = load_config(prefix) if prefix else _default_config("")
     try:
         app.disk_split_enabled.set(bool(cfg.get("enabled")))
+        app.disk_split_delete_var.set(bool(cfg.get("delete_source")))
     except Exception:
         pass
     app.disk_split_targets = list(cfg.get("targets") or [])
@@ -374,6 +453,15 @@ def refresh_ui(app) -> None:
     app.disk_split_lock_btn.configure(
         text="解锁索引" if app.disk_split_locked else "锁定索引",
         state=("normal" if enabled else "disabled"))
+    if getattr(app, "disk_split_delete_cb", None) is not None:
+        app.disk_split_delete_cb.configure(
+            state=("normal" if (enabled and not app.disk_split_locked)
+                   else "disabled"))
+    if enabled and getattr(app, "disk_split_delete_var", None) is not None:
+        app.disk_split_status.set(
+            app.disk_split_status.get() +
+            (" / 删除原图:开" if app.disk_split_delete_var.get()
+             else " / 删除原图:关"))
     if app.disk_split_locked:
         # 锁定后禁止改目录，必须先解锁
         for b in getattr(app, "disk_split_buttons", ())[:2]:
@@ -397,6 +485,7 @@ def _save(app):
     cfg = load_config(p)
     cfg["enabled"] = bool(app.disk_split_enabled.get())
     cfg["targets"] = list(app.disk_split_targets)
+    cfg["delete_source"] = bool(app.disk_split_delete_var.get())
     cfg["locked"] = bool(app.disk_split_locked)
     try:
         main_root = (app.dir_var.get() or "").strip()
@@ -422,6 +511,16 @@ def _on_toggle(app):
         refresh_ui(app)
         app._log("分盘复制：" + ("已启用" if app.disk_split_enabled.get()
                                  else "已关闭"))
+
+
+def _on_toggle_delete(app):
+    p = _prefix_or_warn(app)
+    if not p or not app.disk_split_enabled.get() or app.disk_split_locked:
+        return
+    if _save(app):
+        refresh_ui(app)
+        app._log("分盘：构建索引完成后删除原文件 = " +
+                 ("开" if app.disk_split_delete_var.get() else "关"))
 
 
 def _on_add(app):
