@@ -261,6 +261,9 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
     targets = [hot] if incremental else targets_all
     for t in targets:
         os.makedirs(t, exist_ok=True)
+    LOGGER.info("分盘复制开始：%d 张 -> %s%s", len(paths),
+                "热盘 " + hot if incremental else "全部分盘",
+                "（只复制/校验，在后台线程执行）")
     copied = skipped = missing = conflict = 0
     total = len(paths)
     delete_candidates = []
@@ -313,7 +316,7 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
             delete_candidates.append((src, rel))
         else:
             bad_sources += 1
-        if progress:
+        if progress and (i % 32 == 0 or i == total):
             try:
                 progress(i, total)
             except Exception:
@@ -347,6 +350,11 @@ def sync_after_index(prefix: str, progress: Optional[Callable[[int, int], None]]
             delete_aborted = True
             LOGGER.warning("删除原文件中止：复制/校验未全部成功（缺失 %d / 冲突 %d）",
                            missing, conflict)
+    if progress:
+        try:
+            progress(total, total)
+        except Exception:
+            pass
     cfg["locked"] = True
     cfg["last_sync"] = time.strftime("%Y-%m-%d %H:%M:%S")
     cfg["copied"] = int(copied)

@@ -102,7 +102,9 @@ PHASE_DONE = "done"          # 阶段边界：全部落盘完成
 PHASE_BOUNDARIES = (PHASE_SAVE, PHASE_DONE)
 
 # 阶段名 -> 界面文案（原 `gui.py._PHASE_LABELS`，界面统一从这里取，避免两份漂移）
+PHASE_SPLIT = "disk_split"
 PHASE_LABELS = {
+    PHASE_SPLIT: "④ 分盘复制/校验",
     PHASE_FUSED: "粗筛+ResNet 融合提取(单遍解码)",
     PHASE_COARSE: "① 二值法粗筛",
     PHASE_FINE: "② ResNet 全库特征",
@@ -1090,8 +1092,10 @@ class SearchService:
                 # 可选分盘插件：索引落盘后复制到分盘目录（不移动、不改路径）
                 try:
                     from .disk_split import sync_after_index
-                    rep = sync_after_index(prefix, force=True,
-                                            incremental=(action == "add"))
+                    rep = sync_after_index(
+                        prefix, force=True, incremental=(action == "add"),
+                        progress=self._progress_cb(task_id, prof,
+                                                   default_phase=PHASE_SPLIT))
                     if rep and prof:
                         prof.mark("分盘复制完成", 复制=rep.get("copied", 0))
                 except ImportError:
