@@ -40,6 +40,7 @@ def manifest_path(prefix: str) -> str:
 def _default_config(prefix: str = "") -> dict:
     return {"version": VERSION, "enabled": False, "locked": False,
             "targets": [], "source_root": source_root(prefix) if prefix else "",
+            "sources": [], "hot_source": "",
             "hot_target": "",
             "delete_source": False,
             "last_scan": "", "last_sync": "", "copied": 0, "skipped": 0}
@@ -59,6 +60,15 @@ def source_root(prefix: str) -> str:
     return os.path.dirname(idx)
 
 
+def hot_source(prefix: str) -> str:
+    """返回下一次增量要扫描的热图源目录；未配置返回空串。
+
+    不检查存在性：调用方必须区分“未配置”和“配置了但盘/目录离线”，
+    避免热图源缺失时误退化成扫描整个主图库。
+    """
+    return str(load_config(prefix).get("hot_source") or "")
+
+
 def load_config(prefix: str) -> dict:
     cfg = _default_config(prefix)
     p = manifest_path(prefix)
@@ -72,6 +82,12 @@ def load_config(prefix: str) -> dict:
         LOGGER.warning("分盘配置读取失败：%r", e)
     cfg["targets"] = [os.path.abspath(str(x)) for x in
                       (cfg.get("targets") or []) if str(x).strip()]
+    cfg["sources"] = [os.path.abspath(str(x)) for x in
+                      (cfg.get("sources") or []) if str(x).strip()]
+    hsrc = (os.path.abspath(str(cfg.get("hot_source"))) if cfg.get("hot_source") else "")
+    if hsrc not in cfg["sources"]:
+        hsrc = ""                  # 热图源不自动猜，必须由用户置顶
+    cfg["hot_source"] = hsrc
     hot = os.path.abspath(str(cfg.get("hot_target") or "")) if cfg.get("hot_target") else ""
     if hot not in cfg["targets"]:
         hot = cfg["targets"][0] if cfg["targets"] else ""
@@ -372,9 +388,48 @@ def attach_ui(app, notebook) -> None:
         command=lambda: _on_toggle_delete(app))
     app.disk_split_delete_cb.pack(anchor="w", pady=(4, 0))
 
-    # 选择目录
+    # 上方：图源目录（热图源决定下一次增量扫描哪个源目录）
+    src_box = ttk.LabelFrame(frame, text="图源目录", padding=(4, 2))
+    src_box.pack(fill="x", pady=(6, 2))
+    src_row = ttk.Frame(src_box)
+    src_row.pack(fill="x", pady=(0, 2))
+    ttk.Label(src_row, text="选择图源目录：").pack(side="left")
+    app.disk_split_source_pick_btn = ttk.Button(
+        src_row, text="添加图源…", width=9,
+        command=lambda: _on_add_source(app))
+    app.disk_split_source_pick_btn.pack(side="left", padx=(4, 0))
+    app.disk_split_source_del_btn = ttk.Button(
+        src_row, text="移除", width=5, command=lambda: _on_remove_source(app))
+    app.disk_split_source_del_btn.pack(side="left", padx=(4, 0))
+    app.disk_split_source_hot_btn = ttk.Button(
+        src_row, text="置顶", width=5,
+        command=lambda: _on_set_hot_source(app))
+    app.disk_split_source_hot_btn.pack(side="left", padx=(4, 0))
+    src_wrap = ttk.Frame(src_box)
+    src_wrap.pack(fill="x", pady=(2, 0))
+    src_tv = ttk.Treeview(src_wrap, columns=("path", "state"),
+                          show="headings", height=4, selectmode="extended")
+    src_tv.heading("path", text="图源路径")
+    src_tv.heading("state", text="状态")
+    src_tv.column("path", width=270, minwidth=120, anchor="w", stretch=True)
+    src_tv.column("state", width=60, minwidth=50, anchor="center", stretch=False)
+    src_vsb = ttk.Scrollbar(src_wrap, orient="vertical", command=src_tv.yview)
+    src_hsb = ttk.Scrollbar(src_wrap, orient="horizontal", command=src_tv.xview)
+    src_tv.configure(yscrollcommand=src_vsb.set, xscrollcommand=src_hsb.set)
+    src_tv.grid(row=0, column=0, sticky="nsew")
+    src_vsb.grid(row=0, column=1, sticky="ns")
+    src_hsb.grid(row=1, column=0, sticky="ew")
+    src_wrap.columnconfigure(0, weight=1)
+    src_wrap.rowconfigure(0, weight=1)
+    src_tv.tag_configure("gray", foreground="#888888")
+    src_tv.tag_configure("hot_source", background="#173247", foreground="#7ad0ff")
+    src_tv.bind("<ButtonPress-1>", lambda e: _drag_start(app, e, "source"))
+    src_tv.bind("<ButtonRelease-1>", lambda e: _drag_drop(app, e, "source"))
+    app.disk_split_source_tree = src_tv
+
+    # 选择分盘目录
     row = ttk.Frame(frame)
-    row.pack(fill="x", pady=(6, 2))
+    row.pack(fill="x", pady=(4, 2))
     ttk.Label(row, text="选择分盘目录：").pack(side="left")
     btn_pick = ttk.Button(row, text="添加目录…", width=9,
                           command=lambda: _on_add(app))
@@ -390,7 +445,7 @@ def attach_ui(app, notebook) -> None:
     wrap = ttk.Frame(frame)
     wrap.pack(fill="both", expand=True, pady=(4, 2))
     tv = ttk.Treeview(wrap, columns=("path", "state"), show="headings",
-                      height=6, selectmode="extended")
+                      height=4, selectmode="extended")
     tv.heading("path", text="分盘目录")
     tv.heading("state", text="状态")
     tv.column("path", width=270, minwidth=120, anchor="w", stretch=True)
@@ -405,8 +460,8 @@ def attach_ui(app, notebook) -> None:
     wrap.rowconfigure(0, weight=1)
     tv.tag_configure("gray", foreground="#888888")
     tv.tag_configure("hot", background="#3b2f16", foreground="#ffd166")
-    tv.bind("<ButtonPress-1>", lambda e: _drag_start(app, e))
-    tv.bind("<ButtonRelease-1>", lambda e: _drag_drop(app, e))
+    tv.bind("<ButtonPress-1>", lambda e: _drag_start(app, e, "target"))
+    tv.bind("<ButtonRelease-1>", lambda e: _drag_drop(app, e, "target"))
     app.disk_split_tree = tv
     app.disk_split_status = tk.StringVar(value="分盘：未启用")
     ttk.Label(frame, textvariable=app.disk_split_status,
@@ -420,9 +475,16 @@ def attach_ui(app, notebook) -> None:
     app.disk_split_lock_btn = ttk.Button(bottom, text="解锁索引",
                                          command=lambda: _on_unlock(app))
     app.disk_split_lock_btn.pack(side="left", padx=(6, 0))
-    app.disk_split_buttons = (btn_pick, btn_del, btn_hot,
-                              app.disk_split_sync_btn,
-                              app.disk_split_lock_btn)
+    app.disk_split_source_buttons = (
+        app.disk_split_source_pick_btn, app.disk_split_source_del_btn,
+        app.disk_split_source_hot_btn)
+    app.disk_split_target_buttons = (btn_pick, btn_del, btn_hot)
+    app.disk_split_buttons = (app.disk_split_source_buttons +
+                              app.disk_split_target_buttons +
+                              (app.disk_split_sync_btn,
+                               app.disk_split_lock_btn))
+    app.disk_split_sources = []
+    app.disk_split_hot_source = ""
     app.disk_split_targets = []
     app.disk_split_hot_target = ""
     app.disk_split_locked = False
@@ -441,6 +503,24 @@ def refresh_ui(app) -> None:
         app.disk_split_delete_var.set(bool(cfg.get("delete_source")))
     except Exception:
         pass
+    cfg_sources = list(cfg.get("sources") or [])
+    if not cfg_sources and prefix:
+        # 首次没有显式图源时，列出主图库根下的直接子目录作为候选批次；
+        # 不自动置顶任何一个热图源，避免误扫/误删非热批次。
+        try:
+            root = source_root(prefix)
+            cfg_sources = sorted(
+                [e.path for e in os.scandir(root)
+                 if e.is_dir() and not e.name.startswith(".")],
+                key=lambda x: os.path.basename(x).lower())
+        except Exception:
+            cfg_sources = []
+    app.disk_split_sources = cfg_sources
+    hsrc = cfg.get("hot_source") or ""
+    if hsrc in app.disk_split_sources:
+        app.disk_split_sources = [hsrc] + [
+            x for x in app.disk_split_sources if x != hsrc]
+    app.disk_split_hot_source = hsrc
     app.disk_split_targets = list(cfg.get("targets") or [])
     hot = cfg.get("hot_target") or (app.disk_split_targets[0]
                                     if app.disk_split_targets else "")
@@ -452,6 +532,20 @@ def refresh_ui(app) -> None:
     app.disk_split_locked = bool(cfg.get("locked"))
     enabled = bool(cfg.get("enabled"))
     try:
+        app.disk_split_source_tree.delete(
+            *app.disk_split_source_tree.get_children())
+        if not app.disk_split_sources:
+            app.disk_split_source_tree.insert(
+                "", "end", values=("（无图源目录）", ""), tags=("gray",))
+        else:
+            for t in app.disk_split_sources:
+                is_hot = (t == app.disk_split_hot_source)
+                state = "热图源" if is_hot else (
+                    "正常" if os.path.isdir(t) else "缺失")
+                tags = ("hot_source",) if (is_hot and enabled) else (
+                    () if (enabled and state == "正常") else ("gray",))
+                app.disk_split_source_tree.insert(
+                    "", "end", values=(t, state), tags=tags)
         app.disk_split_tree.delete(*app.disk_split_tree.get_children())
     except Exception:
         return
@@ -469,11 +563,11 @@ def refresh_ui(app) -> None:
     if not enabled:
         status = "分盘：未启用"
     elif app.disk_split_locked:
-        status = ("分盘：已启用 / 索引已锁定（%d 个目录）" %
-                  len(app.disk_split_targets))
+        status = ("分盘：已启用 / 索引已锁定（%d 图源 / %d 分盘）" %
+                  (len(app.disk_split_sources), len(app.disk_split_targets)))
     else:
-        status = ("分盘：已启用 / 未锁定（%d 个目录）" %
-                  len(app.disk_split_targets))
+        status = ("分盘：已启用 / 未锁定（%d 图源 / %d 分盘）" %
+                  (len(app.disk_split_sources), len(app.disk_split_targets)))
     app.disk_split_status.set(status)
     state = "normal" if enabled else "disabled"
     for b in getattr(app, "disk_split_buttons", ()):
@@ -490,14 +584,19 @@ def refresh_ui(app) -> None:
                    else "disabled"))
     if enabled and getattr(app, "disk_split_delete_var", None) is not None:
         hot_name = os.path.basename(app.disk_split_hot_target.rstrip("\\/"))
+        src_name = os.path.basename(app.disk_split_hot_source.rstrip("\\/"))
+        if not src_name and app.disk_split_sources:
+            src_name = "未置顶"
         app.disk_split_status.set(
             app.disk_split_status.get() +
+            (" / 图源:" + src_name if src_name else "") +
             (" / 热盘:" + hot_name if hot_name else "") +
             (" / 删除原图:开" if app.disk_split_delete_var.get()
              else " / 删除原图:关"))
     if app.disk_split_locked:
-        # 锁定后禁止改目录，必须先解锁
-        for b in getattr(app, "disk_split_buttons", ())[:3]:
+        # 锁定后禁止改图源/分盘，必须先解锁
+        for b in (getattr(app, "disk_split_source_buttons", ()) +
+                  getattr(app, "disk_split_target_buttons", ())):
             b.configure(state="disabled")
         app.disk_split_sync_btn.configure(state="normal")
 
@@ -517,6 +616,11 @@ def _save(app):
         return False
     cfg = load_config(p)
     cfg["enabled"] = bool(app.disk_split_enabled.get())
+    cfg["sources"] = list(app.disk_split_sources)
+    hsrc = getattr(app, "disk_split_hot_source", "")
+    if hsrc not in app.disk_split_sources:
+        hsrc = ""
+    cfg["hot_source"] = hsrc
     cfg["targets"] = list(app.disk_split_targets)
     hot = getattr(app, "disk_split_hot_target", "")
     if hot not in app.disk_split_targets:
@@ -570,19 +674,21 @@ def _on_set_hot(app, target=None):
     app._log("分盘热索引：" + target)
 
 
-def _drag_start(app, event):
-    tv = app.disk_split_tree
-    app._disk_split_drag = (tv.identify_row(event.y), event.y)
+def _drag_start(app, event, which="target"):
+    tv = (app.disk_split_source_tree if which == "source"
+          else app.disk_split_tree)
+    app._disk_split_drag = (which, tv.identify_row(event.y), event.y)
 
 
-def _drag_drop(app, event):
-    tv = app.disk_split_tree
+def _drag_drop(app, event, which="target"):
+    tv = (app.disk_split_source_tree if which == "source"
+          else app.disk_split_tree)
     state = getattr(app, "_disk_split_drag", None)
     app._disk_split_drag = None
     if not state or not app.disk_split_enabled.get() or app.disk_split_locked:
         return
-    iid, y0 = state
-    if not iid or abs(event.y - y0) < 4:
+    dwhich, iid, y0 = state
+    if dwhich != which or not iid or abs(event.y - y0) < 4:
         return
     first = (tv.get_children() or [None])[0]
     if not first or iid == first:
@@ -591,7 +697,10 @@ def _drag_drop(app, event):
     top = tv.bbox(first)
     if top and event.y <= top[1] + top[3] + 2:
         target = str(tv.item(iid, "values")[0])
-        _on_set_hot(app, target)
+        if which == "source":
+            _on_set_hot_source(app, target)
+        else:
+            _on_set_hot(app, target)
 
 
 def _on_toggle_delete(app):
@@ -602,6 +711,69 @@ def _on_toggle_delete(app):
         refresh_ui(app)
         app._log("分盘：构建索引完成后删除原文件 = " +
                  ("开" if app.disk_split_delete_var.get() else "关"))
+
+
+def _on_set_hot_source(app, target=None):
+    """把指定图源置顶并设为热图源；仅解锁后可改。"""
+    if not app.disk_split_enabled.get() or app.disk_split_locked:
+        return
+    if target is None:
+        tree = app.disk_split_source_tree
+        sel = tree.selection()
+        if not sel:
+            return
+        target = str(tree.item(sel[0], "values")[0])
+    if target not in app.disk_split_sources:
+        return
+    app.disk_split_sources = [target] + [
+        t for t in app.disk_split_sources if t != target]
+    app.disk_split_hot_source = target
+    _save(app)
+    refresh_ui(app)
+    app._log("热图源：" + target)
+
+
+def _on_add_source(app):
+    from tkinter import filedialog, messagebox
+    p = _prefix_or_warn(app)
+    if not p or not app.disk_split_enabled.get() or app.disk_split_locked:
+        return
+    d = filedialog.askdirectory(title="选择图源目录（下次增量扫描）")
+    if not d:
+        return
+    d = os.path.abspath(d)
+    root = os.path.abspath(source_root(p))
+    if (os.path.normcase(d) != os.path.normcase(root)
+            and _safe_rel(d, root) is None):
+        messagebox.showwarning("图源目录", "图源目录必须在主图库根目录下")
+        return
+    if any(_overlaps(d, t) for t in app.disk_split_targets):
+        messagebox.showwarning("图源目录", "图源目录不能与分盘目录重叠")
+        return
+    if d in app.disk_split_sources:
+        messagebox.showinfo("图源目录", "该目录已经在列表中")
+        return
+    if not app.disk_split_sources:
+        app.disk_split_hot_source = d
+    app.disk_split_sources.append(d)
+    _save(app)
+    refresh_ui(app)
+
+
+def _on_remove_source(app):
+    if app.disk_split_locked:
+        return
+    tree = app.disk_split_source_tree
+    sel = tree.selection()
+    if not sel:
+        return
+    drop = {str(tree.item(i, "values")[0]) for i in sel}
+    app.disk_split_sources = [t for t in app.disk_split_sources if t not in drop]
+    if (app.disk_split_hot_source in drop
+            or app.disk_split_hot_source not in app.disk_split_sources):
+        app.disk_split_hot_source = ""
+    _save(app)
+    refresh_ui(app)
 
 
 def _on_add(app):

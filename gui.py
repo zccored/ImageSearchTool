@@ -1927,10 +1927,26 @@ class App:
         except Exception:
             split_mode = False
         if split_mode:
-            d = self.dir_var.get().strip()
-            if not d or not os.path.isdir(d):
-                messagebox.showwarning("提示", "请先选择有效的图库目录")
-                return
+            # 图源目录：热图源存在时只扫描该目录，避免把非热批次的
+            # BMP 等文件一起扫进本次增量；热图源配置但离线时直接报错，
+            # 不能退化成扫描整个主图库。
+            hot_src = disk_split.hot_source(self.prefix)
+            if hot_src:
+                d = hot_src
+                if not os.path.isdir(d):
+                    messagebox.showwarning(
+                        "提示", "热图源目录不存在或离线：" + d)
+                    return
+            else:
+                src_cfg = disk_split.load_config(self.prefix)
+                if src_cfg.get("sources") or getattr(self, "disk_split_sources", []):
+                    messagebox.showwarning(
+                        "提示", "请先在图源目录中把目标批次置顶为热图源")
+                    return
+                d = self.dir_var.get().strip()
+                if not d or not os.path.isdir(d):
+                    messagebox.showwarning("提示", "请先选择有效的图库目录或设置热图源")
+                    return
             self._reset_viz()
             title = "增量入库（自动去重）"
             self._run_cmd(f"{title} …（操作期间请勿重复点击）",
