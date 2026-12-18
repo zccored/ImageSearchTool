@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 # ---------------------------------------------------------------------------
 # ImageSearchTool · 图库检索管理器 — 通用 IO / 图像解码：cv2 域缩放解码、EXIF 旋正、路径收集、libpng 噪音过滤
 # Copyright (C) 2026 zccored
@@ -368,12 +368,37 @@ def _png_needs_exif_load(data: bytes) -> bool:
     return True
 
 
+def _probe_bmp_header(data: bytes) -> Optional[Tuple[str, Tuple[int, int], int]]:
+    """直接读 BMP 头拿宽高，避免每次都为头部打开一次 Pillow。"""
+    if len(data) < 26 or data[:2] != b"BM":
+        return None
+    dib = int.from_bytes(data[14:18], "little")
+    try:
+        if dib == 12:
+            w = int.from_bytes(data[18:20], "little")
+            h = int.from_bytes(data[20:22], "little")
+        elif dib >= 40:
+            w = int.from_bytes(data[18:22], "little", signed=True)
+            h = int.from_bytes(data[22:26], "little", signed=True)
+        else:
+            return None
+    except Exception:
+        return None
+    if w <= 0 or h == 0:
+        return None
+    # BMP 没有 EXIF 方向；top-down BMP 的高度为负，取绝对值即可
+    return "BMP", (int(w), int(abs(h))), 1
+
+
 def _probe(data: bytes) -> Optional[Tuple[str, Tuple[int, int], int]]:
     """
     只读文件头：返回 (PIL格式名, (宽, 高), EXIF方向1..8)。
     普通 PNG 不触发像素解码；含方向元数据/异常结构的 PNG 保留 Pillow 探测。
     失败返回 None。
     """
+    bmp = _probe_bmp_header(data)
+    if bmp is not None:
+        return bmp
     try:
         with Image.open(io.BytesIO(data)) as im:
             orient = 1
@@ -472,7 +497,7 @@ def _decode_png(data: bytes, gray: bool,
 def _decode_opencv(data: bytes, gray: bool,
                    probe: Tuple[str, Tuple[int, int], int]) -> Optional[np.ndarray]:
     """
-    大图 JPEG/WebP 走 cv2 域缩放解码（输出约 2048 最长边），
+    大图 JPEG/WebP/BMP 走 cv2 域缩放解码（输出约 2048 最长边），
     12MP 照片解码时间约为全尺寸的 1/4~1/8。
 
     注意：OpenCV（≥4.1 实测 4.11）的 imdecode 默认会应用 EXIF 方向
@@ -481,7 +506,7 @@ def _decode_opencv(data: bytes, gray: bool,
     Pillow 兜底路径的 exif_transpose 语义与之对齐。
     """
     fmt, (w, h), _orient = probe
-    if fmt not in ("JPEG", "WEBP"):
+    if fmt not in ("JPEG", "WEBP", "BMP"):
         return None                     # 其他格式交给专用/兜底路径
     flag, swap = _flag_maybe_rgb(_reduced_flag(w, h, gray), gray)
     try:
@@ -731,7 +756,7 @@ def _decode_png_libdeflate_compat(data: bytes, gray: bool,
 def decode_gray(data: bytes) -> Optional[np.ndarray]:
     """字节 -> 灰度 uint8 数组。
     PNG：默认 OpenCV/libpng 全尺寸（快 ~1.3x；坏 iCCP 文件会有零星 stderr 警告），
-    Pillow 兜底；JPEG/WebP 大图走 cv2 域缩放。"""
+    Pillow 兜底；JPEG/WebP/BMP 大图走 cv2 域缩放。"""
     probe = _probe(data)
     if probe is None:
         LOGGER.debug("无法识别图像头")
@@ -757,7 +782,7 @@ def decode_gray(data: bytes) -> Optional[np.ndarray]:
 def decode_rgb(data: bytes) -> Optional[np.ndarray]:
     """字节 -> RGB uint8 数组。
     PNG：默认 OpenCV/libpng 全尺寸（快 ~1.3x），Pillow 兜底；
-    JPEG/WebP 大图走 cv2 域缩放。"""
+    JPEG/WebP/BMP 大图走 cv2 域缩放。"""
     probe = _probe(data)
     if probe is None:
         LOGGER.debug("无法识别图像头")
@@ -835,3 +860,4 @@ def image_bytes_summary(image_paths: List[str]) -> int:
         except OSError:
             pass
     return total
+
