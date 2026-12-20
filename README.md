@@ -638,6 +638,10 @@ main.py 启动后会弹**启动确认框**（人工点击后才进主程序）�
 
 <details>
   <summary>CLI命令行快速开始</summary>
+
+> 完整 CLI 参考（全部子命令、分盘/多热图源、JSON 协议、流水线示例）：
+> [docs/cli.md](docs/cli.md)
+
 ## 一、快速开始（5k 张模拟测试）
 
 ```bat
@@ -686,13 +690,17 @@ python main.py build-fine --prefix E:\index\gallery
 | 子命令 | 作用 |
 | :--- | :--- |
 | `build <图库目录>` | 从零建索引（粗筛必建；默认同时预构建 ResNet 全库索引） |
-| `add <新增目录>` | 增量入库：路径重复 + MD5 内容重复都会跳过 |
+| `add [新增目录]` | 增量入库；`--use-hot-sources` 合并扫描全部热图源；路径/MD5 重复都会跳过 |
 | `build-fine` | 给已有粗筛索引补建/重建 ResNet 全库索引 |
+| `whiten` | 生成/重建精排白化侧车（ZCA/PCA，免重建） |
+| `build-tiles <目录>` / `add-tiles <目录>` | 瓦片(局部)索引全量/增量 |
 | `search <查询图>` | 两级检索，Top-K 输出（终端表格 + 可选 PNG 总览 + JSON） |
 | `eval <查询目录>` | 批量召回率：粗筛窗口命中率 + 最终 Recall@1/5/10 |
-| `stats` | 索引统计（**也接受下面「关键参数」里的 feature 参数**，用于对非默认解码器建的索引显式声明基准，如 `stats --prefix <索引> --png-decoder cv2`） |
+| `ingest <request.json>` | 处理 img_server 交接请求，自动增量入库 |
+| `stats` | 索引统计（支持 `--json`；**也接受 feature 参数**，用于对非默认解码器建的索引显式声明基准） |
 | `compact` | 旧 npz 索引 → 侧车 `.npy` 快载格式（`--delete-legacy` 删旧文件）；**不做参数一致性校验**（只转存储格式），因此不需要 feature 参数 |
 | `bench <目录>` | 硬件吞吐基准：粗筛/精排/检索延迟实测（接受 feature 参数） |
+| `disk-split`（别名 `split`） | 分盘插件：状态、配置图源/多热图源/热分盘、同步、索引扫描；支持 `--json` |
 
 ## 四、关键参数（都有 CLI 开关，`python main.py search -h` 查看）
 

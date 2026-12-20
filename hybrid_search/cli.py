@@ -35,7 +35,7 @@ from typing import List, Optional
 
 from .config import Config
 from .engine import Hit, HybridEngine, Outcome
-from .io_utils import LOGGER, drain_stderr_noise, setup_logging
+from .io_utils import LOGGER, collect_images, drain_stderr_noise, setup_logging
 from .visuals import save_contact_sheet
 
 
@@ -221,6 +221,167 @@ def _sync_disk_split(prefix: str, incremental: bool = False) -> None:
         LOGGER.warning("分盘同步失败（索引已保留）：%r", e)
 
 
+def _split_status(prefix: str) -> dict:
+    """磁盘插件状态，CLI 输出与 JSON 的共同数据源。"""
+    from . import disk_split
+    c = disk_split.load_config(prefix)
+    n = 0
+    meta = os.path.abspath(prefix) + ".meta.json"
+    try:
+        with open(meta, "r", encoding="utf-8") as fh:
+            n = int(json.load(fh).get("n") or 0)
+    except Exception:
+        pass
+    return {
+        "prefix": os.path.abspath(prefix),
+        "enabled": bool(c.get("enabled")),
+        "locked": bool(c.get("locked")),
+        "delete_source": bool(c.get("delete_source")),
+        "source_root": c.get("source_root") or "",
+        "sources": list(c.get("sources") or []),
+        "hot_sources": list(c.get("hot_sources") or []),
+        "targets": list(c.get("targets") or []),
+        "hot_target": c.get("hot_target") or "",
+        "index_exists": disk_split.index_exists(prefix),
+        "index_count": n,
+        "last_scan": c.get("last_scan") or "",
+        "last_sync": c.get("last_sync") or "",
+        "copied": int(c.get("copied") or 0),
+        "skipped": int(c.get("skipped") or 0),
+        "deleted": int(c.get("deleted") or 0),
+    }
+
+
+def _print_split_status(st: dict) -> None:
+    print("分盘插件: " + ("启用" if st["enabled"] else "关闭"))
+    print("索引前缀: " + st["prefix"])
+    print("索引: " + ("存在" if st["index_exists"] else "不存在") +
+          " / %d 条" % st["index_count"])
+    print("锁定: " + ("是" if st["locked"] else "否") +
+          "  删除原图: " + ("开" if st["delete_source"] else "关"))
+    print("主库根: " + st["source_root"])
+    print("图源(%d):" % len(st["sources"]))
+    for x in st["sources"]:
+        print("  - " + x + ("  [热图源]" if x in st["hot_sources"] else ""))
+    print("热图源(%d):" % len(st["hot_sources"]))
+    for x in st["hot_sources"]:
+        print("  - " + x)
+    print("分盘(%d):" % len(st["targets"]))
+    for x in st["targets"]:
+        print("  - " + x + ("  [热索引]" if x == st["hot_target"] else ""))
+    print("上次扫描: %s  上次同步: %s" %
+          (st["last_scan"] or "-", st["last_sync"] or "-"))
+
+
+def cmd_disk_split(cfg: Config, a: argparse.Namespace) -> int:
+    """disk-split：配置控制/多热图源/同步/扫描，适合无 GUI 流水线。"""
+    from . import disk_split
+    prefix = a.prefix
+    c = disk_split.load_config(prefix)
+    # 判断是否改了配置字段
+    add_edit = bool(
+        a.clear_sources or a.add_source or a.remove_source
+        or a.clear_hot_sources or a.add_hot_source or a.remove_hot_source
+        or a.clear_targets or a.add_target or a.remove_target
+        or a.hot_target is not None or a.source_root is not None
+        or a.split_enabled is not None or a.split_delete_source is not None)
+    unlocked = (a.split_lock is False)
+    if c.get("locked") and add_edit and not unlocked:
+        raise ValueError("索引已锁定：请先 --unlock 或 --lock 之后再做状态修改")
+    if a.split_lock is False:
+        c["locked"] = False
+    if add_edit:
+        if a.source_root is not None:
+            c["source_root"] = os.path.abspath(a.source_root)
+        root = c.get("source_root") or disk_split.source_root(prefix)
+        sources = list(c.get("sources") or [])
+        if a.clear_sources:
+            sources = []
+        for x in (a.add_source or []):
+            p = os.path.abspath(x)
+            if os.path.normcase(p) != os.path.normcase(os.path.abspath(root))                     and disk_split._safe_rel(p, root) is None:
+                raise ValueError("图源必须在主图库根目录下: " + p)
+            if p not in sources:
+                sources.append(p)
+        for x in (a.remove_source or []):
+            p = os.path.abspath(x)
+            sources = [s for s in sources if os.path.normcase(s) != os.path.normcase(p)]
+        if any(os.path.normcase(s) != os.path.normcase(os.path.abspath(root))
+               and disk_split._safe_rel(s, root) is None for s in sources):
+            raise ValueError("图源必须在主图库根目录下")
+        # targets
+        targets = list(c.get("targets") or [])
+        if a.clear_targets:
+            targets = []
+        for x in (a.add_target or []):
+            p = os.path.abspath(x)
+            if disk_split._overlaps(p, root):
+                raise ValueError("分盘目录不能与主图库根重叠: " + p)
+            if p not in targets:
+                targets.append(p)
+        for x in (a.remove_target or []):
+            p = os.path.abspath(x)
+            targets = [t for t in targets if os.path.normcase(t) != os.path.normcase(p)]
+        # hot sources
+        hs = list(c.get("hot_sources") or [])
+        if a.clear_hot_sources:
+            hs = []
+        for x in (a.add_hot_source or []):
+            p = os.path.abspath(x)
+            if p not in sources:
+                raise ValueError("热图源不在 sources 中（先 --add-source）: " + p)
+            if p not in hs:
+                hs.append(p)
+        for x in (a.remove_hot_source or []):
+            p = os.path.abspath(x)
+            hs = [t for t in hs if os.path.normcase(t) != os.path.normcase(p)]
+        hs = [x for x in hs if x in sources]
+        # target hot
+        hot_target = c.get("hot_target") or ""
+        if a.hot_target is not None:
+            hot_target = os.path.abspath(a.hot_target) if str(a.hot_target).strip() else ""
+            if hot_target and hot_target not in targets:
+                raise ValueError("hot-target 不在分盘目录列表中: " + hot_target)
+        if hot_target not in targets:
+            hot_target = targets[0] if targets else ""
+        c["sources"] = sources
+        c["hot_sources"] = hs
+        c["hot_source"] = hs[0] if hs else ""
+        c["targets"] = targets
+        c["hot_target"] = hot_target
+        if a.split_enabled is not None:
+            c["enabled"] = bool(a.split_enabled)
+        if a.split_delete_source is not None:
+            c["delete_source"] = bool(a.split_delete_source)
+    if a.split_lock is True:
+        c["locked"] = True
+    if add_edit or a.split_lock is not None:
+        disk_split.save_config(prefix, c)
+
+    out = {"status": _split_status(prefix)}
+    if a.scan:
+        paths = disk_split.scan_index_paths(prefix)
+        out["scan"] = {"count": len(paths), "paths": list(paths)}
+        out["status"] = _split_status(prefix)
+    if a.sync:
+        if c.get("locked") and not a.force:
+            raise ValueError("索引已锁定：请先 --unlock 或加 --force 后同步")
+        inc = bool(a.incremental)
+        rep = disk_split.sync_after_index(prefix, force=bool(a.force),
+                                          incremental=inc)
+        out["sync"] = rep
+        out["status"] = _split_status(prefix)
+    if a.json:
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    else:
+        _print_split_status(out["status"])
+        if "scan" in out:
+            print("索引扫描: %d 张" % out["scan"]["count"])
+        if "sync" in out:
+            print("同步: " + json.dumps(out["sync"], ensure_ascii=False))
+    return 0
+
+
 def cmd_build(cfg: Config, a: argparse.Namespace) -> int:
     eng = HybridEngine(cfg)
     # 需 ResNet 时融合建库（fused），否则纯粗筛 —— 均为单阶段进度
@@ -253,7 +414,33 @@ def cmd_add(cfg: Config, a: argparse.Namespace) -> int:
     phases = 1
     p = _mk_progress(a, phases)
     try:
-        eng.add(a.prefix, a.img_dir, limit=_val(a, "limit"), progress=p)
+        if _flag(a, "use_hot_sources", False):
+            if a.img_dir:
+                raise ValueError("--use-hot-sources 不能同时指定 img_dir")
+            from . import disk_split
+            scfg = disk_split.load_config(a.prefix)
+            if not scfg.get("enabled"):
+                raise ValueError("分盘插件未启用：先 disk-split --enable")
+            hot = disk_split.hot_sources(a.prefix)
+            if not hot:
+                raise ValueError("没有热图源：先 disk-split --add-hot-source")
+            paths = []
+            seen = set()
+            for d in hot:
+                if not os.path.isdir(d):
+                    raise FileNotFoundError("热图源不存在: " + d)
+                for pth in collect_images(d, cfg.extensions):
+                    k = os.path.normcase(os.path.abspath(pth))
+                    if k not in seen:
+                        seen.add(k)
+                        paths.append(pth)
+            if a.limit is not None and a.limit > 0:
+                paths = paths[:a.limit]
+            eng.add(a.prefix, paths=paths, progress=p)
+        else:
+            if not a.img_dir:
+                raise ValueError("add 需要 img_dir 或 --use-hot-sources")
+            eng.add(a.prefix, a.img_dir, limit=_val(a, "limit"), progress=p)
         _sync_disk_split(a.prefix, incremental=True)
     finally:
         if p:
@@ -652,6 +839,9 @@ def cmd_stats(cfg: Config, a: argparse.Namespace) -> int:
     eng = HybridEngine(cfg)
     eng.open(a.prefix)
     s = eng.stats()
+    if getattr(a, "json", False):
+        print(json.dumps(s, ensure_ascii=False, indent=2, default=str))
+        return 0
     print("\n===== 索引统计 =====")
     print(f"前缀   : {s['prefix']}.*")
     print(f"图片数 : {s['n']} 张")
@@ -765,7 +955,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("add", help="增量入库（按路径 + MD5 去重）")
     _add_prefix(sp)
     _add_feature_args(sp)
-    sp.add_argument("img_dir", help="新增图片目录")
+    sp.add_argument("img_dir", nargs="?", default=None,
+                    help="新增图片目录（与 --use-hot-sources 二选一）")
+    sp.add_argument("--use-hot-sources", action="store_true",
+                    help="不使用 img_dir，改为合并扫描 disk-split 的全部热图源")
     sp.add_argument("--limit", type=int, default=None)
     sp.set_defaults(func=cmd_add)
 
@@ -869,6 +1062,7 @@ def build_parser() -> argparse.ArgumentParser:
     # ---- stats
     sp = sub.add_parser("stats", help="索引统计")
     _add_prefix(sp)
+    sp.add_argument("--json", action="store_true", help="输出 JSON（供自动化解析）")
     # 只读命令也要注册 feature 参数：否则对「用非默认解码器建的索引」无法显式声明基准
     # （例如 meta 记 png_decoder=cv2 的老索引），打开时一致性校验会直接拒绝（rc=2）。
     # 这些参数的默认值全部与 config.py 对齐，不传即等于用 Config 默认 → 行为与以前一致
@@ -885,6 +1079,56 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--delete-legacy", action="store_true",
                     help="转换成功后删除旧 .npz（默认保留，可回退）")
     sp.set_defaults(func=cmd_compact)
+
+    # ---- disk-split（分盘插件：配置/状态/同步/扫描）
+    sp = sub.add_parser(
+        "disk-split", aliases=["split"],
+        help="分盘插件：状态、配置多热图源/热分盘、同步、索引扫描")
+    _add_prefix(sp)
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--enable", dest="split_enabled", action="store_true",
+                   default=None, help="启用分盘插件")
+    g.add_argument("--disable", dest="split_enabled", action="store_false",
+                   default=None, help="关闭分盘插件")
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--delete-source", dest="split_delete_source",
+                   action="store_true", default=None,
+                   help="构建/增量后删除原文件（必须 MD5 一致）")
+    g.add_argument("--keep-source", dest="split_delete_source",
+                   action="store_false", default=None, help="保留原文件")
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--lock", dest="split_lock", action="store_true",
+                   default=None, help="锁定配置（编辑前需 --unlock）")
+    g.add_argument("--unlock", dest="split_lock", action="store_false",
+                   default=None, help="解锁配置")
+    sp.add_argument("--source-root", default=None, help="主图库根目录（默认由前缀推导）")
+    sp.add_argument("--clear-sources", action="store_true", help="清空全部图源")
+    sp.add_argument("--add-source", action="append", default=[],
+                    help="添加图源（可重复）")
+    sp.add_argument("--remove-source", action="append", default=[],
+                    help="移除图源（可重复）")
+    sp.add_argument("--clear-hot-sources", action="store_true", help="清空全部热图源")
+    sp.add_argument("--add-hot-source", action="append", default=[],
+                    help="添加热图源（可重复，可多个）")
+    sp.add_argument("--remove-hot-source", action="append", default=[],
+                    help="移除热图源（可重复）")
+    sp.add_argument("--clear-targets", action="store_true", help="清空全部热分盘目标")
+    sp.add_argument("--add-target", action="append", default=[],
+                    help="添加分盘目录（可重复）")
+    sp.add_argument("--remove-target", action="append", default=[],
+                    help="移除分盘目录（可重复）")
+    sp.add_argument("--hot-target", default=None, help="设置唯一热索引分盘目录")
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--scan", action="store_true",
+                   help="按总索引 paths 扫描并锁定（--json 返回路径）")
+    g.add_argument("--sync", action="store_true", help="立即执行分盘同步")
+    sp.add_argument("--force", action="store_true", help="同步时允许已锁定配置")
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--full", action="store_true", help="--sync 复制到全部分盘（默认）")
+    g.add_argument("--incremental", action="store_true",
+                   help="--sync 只复制到热分盘")
+    sp.add_argument("--json", action="store_true", help="状态/扫描/同步输出 JSON")
+    sp.set_defaults(func=cmd_disk_split)
     return p
 
 

@@ -44,3 +44,34 @@
 
 
 
+
+## CLI（无 GUI 流水线）
+
+完整的 CLI 参考见 [cli.md](cli.md)。分盘相关用法：
+
+```powershell
+# 状态/JSON
+ImageSearchCLI.exe disk-split --prefix P --json
+
+# 解锁 + 配置多个候选图源、多个热图源、单热分盘
+ImageSearchCLI.exe disk-split --prefix P --unlock --enable --keep-source `
+  --source-root C:\gallery `
+  --add-source C:\gallery\A --add-source C:\gallery\B `
+  --add-hot-source C:\gallery\A --add-hot-source C:\gallery\B `
+  --add-target D:\gallery-copy --hot-target D:\gallery-copy --json
+
+# 下一次增量：合并扫描所有热图源
+ImageSearchCLI.exe add --prefix P --use-hot-sources --backend auto --no-progress
+
+# 手动同步（默认全部分盘；只热盘加 --incremental）
+ImageSearchCLI.exe disk-split --prefix P --unlock --sync --full --json
+ImageSearchCLI.exe disk-split --prefix P --sync --force --incremental --json
+
+# 按总索引扫描并锁定
+ImageSearchCLI.exe disk-split --prefix P --scan --json
+```
+
+- CLI 不会自动发现图源；必须显式 `--add-source` / `--add-hot-source`。
+- 多热图源：`hot_sources` 列表；热分盘：唯一 `hot_target`。
+- 锁定配置修改需 `--unlock`；锁定同步需 `--unlock` 或 `--force`。
+- `build`/`add` 在插件启用时自动同步；`add --use-hot-sources` 自动只写热分盘。
