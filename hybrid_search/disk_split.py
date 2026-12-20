@@ -792,46 +792,100 @@ def _toggle_hot_source(app, target):
               else "热图源：") + target)
 
 
-def _on_source_menu(app, event):
-    if not app.disk_split_enabled.get() or app.disk_split_locked:
-        return
+def _selected_row_values(app, tree, event):
+    """右键作用于选中行：点在未选中行先选中；点在空白/选中区沿用多选。"""
+    iid = tree.identify_row(event.y)
+    if iid:
+        sel = tree.selection()
+        if iid not in sel:
+            tree.selection_set(iid)
+            sel = (iid,)
+    else:
+        sel = tree.selection()
+    return [str(tree.item(i, "values")[0]) for i in sel
+            if tree.exists(i) and tree.item(i, "values")]
+
+
+def _context_menu(app, tv, event, entries):
+    """显示右键菜单；entries = [(label, command, state)]。"""
     import tkinter as tk
-    tv = app.disk_split_source_tree
-    iid = tv.identify_row(event.y)
-    if not iid:
-        return
-    target = str(tv.item(iid, "values")[0])
-    if target not in app.disk_split_sources:
-        return
-    is_hot = target in app.disk_split_hot_sources
     menu = tk.Menu(tv, tearoff=0)
-    menu.add_command(
-        text="取消热图源" if is_hot else "设为热图源",
-        command=lambda: _toggle_hot_source(app, target))
+    for label, command, state in entries:
+        menu.add_command(label=label, command=command, state=state)
     try:
         menu.tk_popup(event.x_root, event.y_root)
     finally:
         menu.grab_release()
+
+
+def _set_hot_sources(app, targets):
+    """批量设为热图源，保留已有其他热源。"""
+    if not app.disk_split_enabled.get() or app.disk_split_locked:
+        return
+    hot = list(getattr(app, "disk_split_hot_sources", []))
+    for t in targets:
+        if t in app.disk_split_sources and t not in hot:
+            hot.append(t)
+    app.disk_split_hot_sources = [x for x in app.disk_split_sources if x in hot]
+    app.disk_split_hot_source = (
+        app.disk_split_hot_sources[0] if app.disk_split_hot_sources else "")
+    _save(app)
+    refresh_ui(app)
+    app._log("设为热图源：" + ", ".join(targets))
+
+
+def _unset_hot_sources(app, targets):
+    """批量取消热图源。"""
+    if not app.disk_split_enabled.get() or app.disk_split_locked:
+        return
+    drop = set(targets)
+    hot = [x for x in getattr(app, "disk_split_hot_sources", [])
+           if x not in drop]
+    app.disk_split_hot_sources = [x for x in app.disk_split_sources if x in hot]
+    app.disk_split_hot_source = (
+        app.disk_split_hot_sources[0] if app.disk_split_hot_sources else "")
+    _save(app)
+    refresh_ui(app)
+    app._log("取消热图源：" + ", ".join(targets))
+
+
+def _on_source_menu(app, event):
+    """图源表右键：支持多选批量设为/取消热图源。"""
+    if not app.disk_split_enabled.get():
+        return
+    tv = app.disk_split_source_tree
+    if app.disk_split_locked:
+        _context_menu(app, tv, event, [("索引已锁定，请先解锁", None, "disabled")])
+        return
+    targets = [t for t in _selected_row_values(app, tv, event)
+               if t in app.disk_split_sources]
+    if not targets:
+        return
+    hs = set(getattr(app, "disk_split_hot_sources", []))
+    entries = []
+    if any(t not in hs for t in targets):
+        entries.append(("设为热图源", lambda: _set_hot_sources(app, targets), "normal"))
+    if any(t in hs for t in targets):
+        entries.append(("取消热图源", lambda: _unset_hot_sources(app, targets), "normal"))
+    if entries:
+        _context_menu(app, tv, event, entries)
 
 
 def _on_target_menu(app, event):
-    if not app.disk_split_enabled.get() or app.disk_split_locked:
+    """分盘表右键：设为热索引（仍然只有一个）。"""
+    if not app.disk_split_enabled.get():
         return
-    import tkinter as tk
     tv = app.disk_split_tree
-    iid = tv.identify_row(event.y)
-    if not iid:
+    if app.disk_split_locked:
+        _context_menu(app, tv, event, [("索引已锁定，请先解锁", None, "disabled")])
         return
-    target = str(tv.item(iid, "values")[0])
-    if target not in app.disk_split_targets:
+    targets = [t for t in _selected_row_values(app, tv, event)
+               if t in app.disk_split_targets]
+    if not targets:
         return
-    menu = tk.Menu(tv, tearoff=0)
-    menu.add_command(text="设为热索引",
-                     command=lambda: _on_set_hot(app, target))
-    try:
-        menu.tk_popup(event.x_root, event.y_root)
-    finally:
-        menu.grab_release()
+    target = targets[0]
+    _context_menu(app, tv, event, [("设为热索引",
+                                    lambda: _on_set_hot(app, target), "normal")])
 
 
 def _on_add_source(app):
