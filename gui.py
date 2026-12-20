@@ -1930,27 +1930,29 @@ class App:
             # 图源目录：热图源存在时只扫描该目录，避免把非热批次的
             # BMP 等文件一起扫进本次增量；热图源配置但离线时直接报错，
             # 不能退化成扫描整个主图库。
-            hot_src = disk_split.hot_source(self.prefix)
-            if hot_src:
-                d = hot_src
-                if not os.path.isdir(d):
+            hot_srcs = disk_split.hot_sources(self.prefix)
+            if hot_srcs:
+                missing = [x for x in hot_srcs if not os.path.isdir(x)]
+                if missing:
                     messagebox.showwarning(
-                        "提示", "热图源目录不存在或离线：" + d)
+                        "提示", "热图源目录不存在或离线：\n" + "\n".join(missing))
                     return
+                dirs = hot_srcs
             else:
                 src_cfg = disk_split.load_config(self.prefix)
                 if src_cfg.get("sources") or getattr(self, "disk_split_sources", []):
                     messagebox.showwarning(
-                        "提示", "请先在图源目录中把目标批次置顶为热图源")
+                        "提示", "请先在图源目录中右键/置顶设置热图源")
                     return
                 d = self.dir_var.get().strip()
                 if not d or not os.path.isdir(d):
                     messagebox.showwarning("提示", "请先选择有效的图库目录或设置热图源")
                     return
+                dirs = [d]
             self._reset_viz()
             title = "增量入库（自动去重）"
             self._run_cmd(f"{title} …（操作期间请勿重复点击）",
-                          self._add_rescan_worker, self.prefix, d, cfg,
+                          self._add_rescan_worker, self.prefix, dirs, cfg,
                           self.perf_build_var.get(), self._viz_visible(),
                           self.recursive_var.get(), self.verify_var.get(),
                           title)
@@ -1963,14 +1965,24 @@ class App:
                       perf=self.perf_build_var.get(),
                       viz=self._viz_visible(), title=title)
 
-    def _add_rescan_worker(self, prefix, d, cfg, perf, viz, recursive,
+    def _add_rescan_worker(self, prefix, dirs, cfg, perf, viz, recursive,
                            verify, title):
-        """分盘增量：先按真实目录重新扫描，再把结果交给 add_index。"""
-        data = self.svc.scan("add-rescan", d, recursive=recursive,
-                             verify=verify, cfg=cfg)
-        if not data:
+        """分盘增量：重新扫描全部热图源，合并后交给 add_index。"""
+        paths = []
+        seen = set()
+        for d in dirs:
+            data = self.svc.scan("add-rescan", d, recursive=recursive,
+                                 verify=verify, cfg=cfg)
+            if not data:
+                continue
+            for p in data["paths"]:
+                k = os.path.normcase(os.path.abspath(p))
+                if k not in seen:
+                    seen.add(k)
+                    paths.append(p)
+        if not paths:
             return
-        self.svc.add_index("add", prefix, paths=list(data["paths"]), cfg=cfg,
+        self.svc.add_index("add", prefix, paths=paths, cfg=cfg,
                            perf=perf, viz=viz, title=title)
 
     # ------------------------------------------------------------------

@@ -40,7 +40,7 @@ def manifest_path(prefix: str) -> str:
 def _default_config(prefix: str = "") -> dict:
     return {"version": VERSION, "enabled": False, "locked": False,
             "targets": [], "source_root": source_root(prefix) if prefix else "",
-            "sources": [], "hot_source": "",
+            "sources": [], "hot_sources": [], "hot_source": "",
             "hot_target": "",
             "delete_source": False,
             "last_scan": "", "last_sync": "", "copied": 0, "skipped": 0}
@@ -60,13 +60,19 @@ def source_root(prefix: str) -> str:
     return os.path.dirname(idx)
 
 
-def hot_source(prefix: str) -> str:
-    """返回下一次增量要扫描的热图源目录；未配置返回空串。
+def hot_sources(prefix: str) -> list:
+    """返回下一次增量要扫描的全部热图源目录；不检查存在性。"""
+    cfg = load_config(prefix)
+    out = list(cfg.get("hot_sources") or [])
+    if not out and cfg.get("hot_source"):
+        out = [cfg["hot_source"]]
+    return out
 
-    不检查存在性：调用方必须区分“未配置”和“配置了但盘/目录离线”，
-    避免热图源缺失时误退化成扫描整个主图库。
-    """
-    return str(load_config(prefix).get("hot_source") or "")
+
+def hot_source(prefix: str) -> str:
+    """兼容旧调用：返回第一个热图源；未配置返回空串。"""
+    hs = hot_sources(prefix)
+    return hs[0] if hs else ""
 
 
 def load_config(prefix: str) -> dict:
@@ -84,10 +90,18 @@ def load_config(prefix: str) -> dict:
                       (cfg.get("targets") or []) if str(x).strip()]
     cfg["sources"] = [os.path.abspath(str(x)) for x in
                       (cfg.get("sources") or []) if str(x).strip()]
-    hsrc = (os.path.abspath(str(cfg.get("hot_source"))) if cfg.get("hot_source") else "")
-    if hsrc not in cfg["sources"]:
-        hsrc = ""                  # 热图源不自动猜，必须由用户置顶
-    cfg["hot_source"] = hsrc
+    raw_hot = cfg.get("hot_sources")
+    if isinstance(raw_hot, str):
+        raw_hot = [raw_hot]
+    if not raw_hot and cfg.get("hot_source"):
+        raw_hot = [cfg.get("hot_source")]          # 兼容旧单热图源
+    hot_sources = []
+    for x in (raw_hot or []):
+        p = os.path.abspath(str(x)) if str(x).strip() else ""
+        if p and p in cfg["sources"] and p not in hot_sources:
+            hot_sources.append(p)
+    cfg["hot_sources"] = hot_sources
+    cfg["hot_source"] = hot_sources[0] if hot_sources else ""  # 旧字段兼容
     hot = os.path.abspath(str(cfg.get("hot_target") or "")) if cfg.get("hot_target") else ""
     if hot not in cfg["targets"]:
         hot = cfg["targets"][0] if cfg["targets"] else ""
@@ -433,6 +447,7 @@ def attach_ui(app, notebook) -> None:
     src_tv.tag_configure("hot_source", background="#173247", foreground="#7ad0ff")
     src_tv.bind("<ButtonPress-1>", lambda e: _drag_start(app, e, "source"))
     src_tv.bind("<ButtonRelease-1>", lambda e: _drag_drop(app, e, "source"))
+    src_tv.bind("<Button-3>", lambda e: _on_source_menu(app, e))
     app.disk_split_source_tree = src_tv
 
     # 选择分盘目录
@@ -470,6 +485,7 @@ def attach_ui(app, notebook) -> None:
     tv.tag_configure("hot", background="#3b2f16", foreground="#ffd166")
     tv.bind("<ButtonPress-1>", lambda e: _drag_start(app, e, "target"))
     tv.bind("<ButtonRelease-1>", lambda e: _drag_drop(app, e, "target"))
+    tv.bind("<Button-3>", lambda e: _on_target_menu(app, e))
     app.disk_split_tree = tv
     app.disk_split_status = tk.StringVar(value="分盘：未启用")
     ttk.Label(frame, textvariable=app.disk_split_status,
@@ -492,6 +508,7 @@ def attach_ui(app, notebook) -> None:
                               (app.disk_split_sync_btn,
                                app.disk_split_lock_btn))
     app.disk_split_sources = []
+    app.disk_split_hot_sources = []
     app.disk_split_hot_source = ""
     app.disk_split_targets = []
     app.disk_split_hot_target = ""
@@ -524,11 +541,12 @@ def refresh_ui(app) -> None:
         except Exception:
             cfg_sources = []
     app.disk_split_sources = cfg_sources
-    hsrc = cfg.get("hot_source") or ""
-    if hsrc in app.disk_split_sources:
-        app.disk_split_sources = [hsrc] + [
-            x for x in app.disk_split_sources if x != hsrc]
-    app.disk_split_hot_source = hsrc
+    hlist = list(cfg.get("hot_sources") or [])
+    if not hlist and cfg.get("hot_source"):
+        hlist = [cfg.get("hot_source")]
+    hlist = [x for x in hlist if x in app.disk_split_sources]
+    app.disk_split_hot_sources = hlist
+    app.disk_split_hot_source = hlist[0] if hlist else ""
     app.disk_split_targets = list(cfg.get("targets") or [])
     hot = cfg.get("hot_target") or (app.disk_split_targets[0]
                                     if app.disk_split_targets else "")
@@ -547,7 +565,7 @@ def refresh_ui(app) -> None:
                 "", "end", values=("（无图源目录）", ""), tags=("gray",))
         else:
             for t in app.disk_split_sources:
-                is_hot = (t == app.disk_split_hot_source)
+                is_hot = (t in app.disk_split_hot_sources)
                 state = "热图源" if is_hot else (
                     "正常" if os.path.isdir(t) else "缺失")
                 tags = ("hot_source",) if (is_hot and enabled) else (
@@ -592,8 +610,13 @@ def refresh_ui(app) -> None:
                    else "disabled"))
     if enabled and getattr(app, "disk_split_delete_var", None) is not None:
         hot_name = os.path.basename(app.disk_split_hot_target.rstrip("\\/"))
-        src_name = os.path.basename(app.disk_split_hot_source.rstrip("\\/"))
-        if not src_name and app.disk_split_sources:
+        hs = getattr(app, "disk_split_hot_sources", [])
+        src_name = ""
+        if hs:
+            src_name = os.path.basename(hs[0].rstrip("\\/"))
+            if len(hs) > 1:
+                src_name += "+%d" % (len(hs) - 1)
+        elif app.disk_split_sources:
             src_name = "未置顶"
         app.disk_split_status.set(
             app.disk_split_status.get() +
@@ -625,10 +648,13 @@ def _save(app):
     cfg = load_config(p)
     cfg["enabled"] = bool(app.disk_split_enabled.get())
     cfg["sources"] = list(app.disk_split_sources)
-    hsrc = getattr(app, "disk_split_hot_source", "")
-    if hsrc not in app.disk_split_sources:
-        hsrc = ""
-    cfg["hot_source"] = hsrc
+    hlist = [x for x in getattr(app, "disk_split_hot_sources", [])
+             if x in app.disk_split_sources]
+    # 去重保序
+    seen = set()
+    hlist = [x for x in hlist if not (x in seen or seen.add(x))]
+    cfg["hot_sources"] = hlist
+    cfg["hot_source"] = hlist[0] if hlist else ""
     cfg["targets"] = list(app.disk_split_targets)
     hot = getattr(app, "disk_split_hot_target", "")
     if hot not in app.disk_split_targets:
@@ -722,7 +748,7 @@ def _on_toggle_delete(app):
 
 
 def _on_set_hot_source(app, target=None):
-    """把指定图源置顶并设为热图源；仅解锁后可改。"""
+    """设为热图源（不取消其他热图源）；仅解锁后可改。"""
     if not app.disk_split_enabled.get() or app.disk_split_locked:
         return
     if target is None:
@@ -733,12 +759,79 @@ def _on_set_hot_source(app, target=None):
         target = str(tree.item(sel[0], "values")[0])
     if target not in app.disk_split_sources:
         return
+    hot = list(getattr(app, "disk_split_hot_sources", []))
+    if target not in hot:
+        hot.append(target)
+    # 按钮/拖拽“置顶”同时把该源移到最上面，热源集合保留其他项
     app.disk_split_sources = [target] + [
         t for t in app.disk_split_sources if t != target]
-    app.disk_split_hot_source = target
+    app.disk_split_hot_sources = [target] + [
+        t for t in hot if t != target]
+    app.disk_split_hot_source = app.disk_split_hot_sources[0] if app.disk_split_hot_sources else ""
     _save(app)
     refresh_ui(app)
     app._log("热图源：" + target)
+
+
+def _toggle_hot_source(app, target):
+    """右键切换热图源：未选则设为热，已选则取消。"""
+    if not app.disk_split_enabled.get() or app.disk_split_locked:
+        return
+    if target not in app.disk_split_sources:
+        return
+    hot = list(getattr(app, "disk_split_hot_sources", []))
+    if target in hot:
+        hot.remove(target)
+    else:
+        hot.append(target)
+    app.disk_split_hot_sources = [x for x in app.disk_split_sources if x in hot]
+    app.disk_split_hot_source = app.disk_split_hot_sources[0] if app.disk_split_hot_sources else ""
+    _save(app)
+    refresh_ui(app)
+    app._log(("取消热图源：" if target not in app.disk_split_hot_sources
+              else "热图源：") + target)
+
+
+def _on_source_menu(app, event):
+    if not app.disk_split_enabled.get() or app.disk_split_locked:
+        return
+    import tkinter as tk
+    tv = app.disk_split_source_tree
+    iid = tv.identify_row(event.y)
+    if not iid:
+        return
+    target = str(tv.item(iid, "values")[0])
+    if target not in app.disk_split_sources:
+        return
+    is_hot = target in app.disk_split_hot_sources
+    menu = tk.Menu(tv, tearoff=0)
+    menu.add_command(
+        text="取消热图源" if is_hot else "设为热图源",
+        command=lambda: _toggle_hot_source(app, target))
+    try:
+        menu.tk_popup(event.x_root, event.y_root)
+    finally:
+        menu.grab_release()
+
+
+def _on_target_menu(app, event):
+    if not app.disk_split_enabled.get() or app.disk_split_locked:
+        return
+    import tkinter as tk
+    tv = app.disk_split_tree
+    iid = tv.identify_row(event.y)
+    if not iid:
+        return
+    target = str(tv.item(iid, "values")[0])
+    if target not in app.disk_split_targets:
+        return
+    menu = tk.Menu(tv, tearoff=0)
+    menu.add_command(text="设为热索引",
+                     command=lambda: _on_set_hot(app, target))
+    try:
+        menu.tk_popup(event.x_root, event.y_root)
+    finally:
+        menu.grab_release()
 
 
 def _on_add_source(app):
@@ -761,8 +854,6 @@ def _on_add_source(app):
     if d in app.disk_split_sources:
         messagebox.showinfo("图源目录", "该目录已经在列表中")
         return
-    if not app.disk_split_sources:
-        app.disk_split_hot_source = d
     app.disk_split_sources.append(d)
     _save(app)
     refresh_ui(app)
@@ -777,9 +868,11 @@ def _on_remove_source(app):
         return
     drop = {str(tree.item(i, "values")[0]) for i in sel}
     app.disk_split_sources = [t for t in app.disk_split_sources if t not in drop]
-    if (app.disk_split_hot_source in drop
-            or app.disk_split_hot_source not in app.disk_split_sources):
-        app.disk_split_hot_source = ""
+    app.disk_split_hot_sources = [
+        x for x in getattr(app, "disk_split_hot_sources", [])
+        if x not in drop and x in app.disk_split_sources]
+    app.disk_split_hot_source = (app.disk_split_hot_sources[0]
+                                 if app.disk_split_hot_sources else "")
     _save(app)
     refresh_ui(app)
 
