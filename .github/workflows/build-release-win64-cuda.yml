@@ -101,6 +101,29 @@ jobs:
           python -m pip install --no-cache-dir -r requirements.txt
           python -m pip install --no-cache-dir pyinstaller==6.15.0
 
+      - name: 安装 Cython 与 MSYS2 gcc
+        run: python -m pip install --no-cache-dir cython
+
+      - name: 准备 MSYS2 gcc（编译原生 PNG 模块）
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: 构建原生 PNG 模块（_pngfast.pyd）
+        run: |
+          $gcc = @('C:\msys64\mingw64\bin\gcc.exe',
+                   'C:\msys64\ucrt64\bin\gcc.exe',
+                   'C:\mingw64\bin\gcc.exe') |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $gcc) { throw '未找到 gcc，无法构建 _pngfast.pyd' }
+          $env:PATH = (Split-Path $gcc -Parent) + ';' + $env:PATH
+          python -E devtools/build_native.py --force
+          $pyd = 'hybrid_search\native\_pngfast.cp312-win_amd64.pyd'
+          if (-not (Test-Path $pyd)) { throw '原生 PNG 模块未生成' }
+          "  原生模块：$((Get-Item $pyd).Length) bytes"
+
       - name: 准备 resnet18 预训练权重（仓库里没有，spec 从用户目录读）
         run: |
           # image-search.spec 的 WEIGHTS_DIR 指向 %USERPROFILE%\.cache\torch\hub\checkpoints，
@@ -111,6 +134,27 @@ jobs:
           $dst = Join-Path $dir 'resnet18-f37072fd.pth'
           Invoke-WebRequest -Uri 'https://download.pytorch.org/models/resnet18-f37072fd.pth' -OutFile $dst
           Get-Item $dst | ForEach-Object { "  权重 $($_.Name)  $([math]::Round($_.Length/1MB,1)) MB" }
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: 安装 Node.js（构建 Web 前端）
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: 构建 Web 前端（frontend/dist）
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          if (-not (Test-Path 'dist\index.html')) { throw 'Web 前端未生成 frontend/dist/index.html' }
+          "  Web 前端产物：$((Get-ChildItem 'dist' -Recurse -File).Count) 个文件"
 
       - name: 打包（image-search.spec → GUI / CLI / Web 三个 exe）
         run: |
@@ -127,7 +171,11 @@ jobs:
           }
           $w = Get-ChildItem 'dist\ImageSearch' -Recurse -Filter 'resnet18-*.pth' -ErrorAction SilentlyContinue
           if (-not $w) { throw '包里没有 resnet18 权重（TORCH_HOME 离线路径会失效）' }
-          "  三个 exe 齐全，权重已内置：$($w[0].Name)"
+          foreach ($p in 'dist\ImageSearch\_internal\hybrid_search\native\_pngfast.cp312-win_amd64.pyd',
+                         'dist\ImageSearch\_internal\frontend\dist\index.html') {
+            if (-not (Test-Path $p)) { throw "包里缺少必需产物：$p" }
+          }
+          "  三个 exe、原生 PNG 模块、Web 前端齐全，权重已内置：$($w[0].Name)"
 
       - name: 解析版本号
         id: ver

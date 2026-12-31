@@ -116,6 +116,14 @@ libdeflate/zlib inflate 本体、JPEG 解码本体、粗筛高斯模糊仍属于
 - `python -E devtools/verify_phase_events.py`
 - `python -E devtools/verify_web_gui.py --no-window`
 
+GitHub Actions 构建前还会在 runner 上现场生成：
+
+- `frontend/dist`（Vue/Vite Web 界面资产）；
+- `hybrid_search/native/_pngfast.cp312-win_amd64.pyd`（原生 PNG 模块）。
+
+打包后的自检会检查三个 exe、resnet18 权重、原生 PNG 模块和 Web 前端资产；
+任一缺失都会让工作流失败，不再发布缺少界面或缺少原生模块的包。
+
 已知历史遗留（未在本版中伪装为通过）：
 
 - `verify_service.py`：`PARAM_FIELDS` 仍缺部分 v3.5 配置字段；
