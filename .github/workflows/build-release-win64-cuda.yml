@@ -119,7 +119,7 @@ jobs:
             Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $gcc) { throw '未找到 gcc，无法构建 _pngfast.pyd' }
           $env:PATH = (Split-Path $gcc -Parent) + ';' + $env:PATH
-          python -E devtools/build_native.py --force
+          python devtools/build_native.py --force
           $pyd = 'hybrid_search\native\_pngfast.cp312-win_amd64.pyd'
           if (-not (Test-Path $pyd)) { throw '原生 PNG 模块未生成' }
           "  原生模块：$((Get-Item $pyd).Length) bytes"
