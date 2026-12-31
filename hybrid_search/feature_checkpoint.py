@@ -50,8 +50,11 @@ class FeatureEntry:
                             hu=self.hu.copy(), fp=self.fp.copy())
 
 
+NORM_CONTRACT = "u01_in_forward_v1"
+
+
 def make_signature(cfg, feature_dim: int) -> dict:
-    """预处理/模型/粗筛契约；任一变化都让检查点整体失效。"""
+    """预处理/模型/归一化/粗筛契约；任一变化都让检查点整体失效。"""
     from .prep_torch import CROP, SIDE
     return {
         "v": VERSION,
@@ -60,6 +63,8 @@ def make_signature(cfg, feature_dim: int) -> dict:
         "openvino_device": str(getattr(cfg, "openvino_device", "auto")),
         "openvino_model": str(getattr(cfg, "openvino_model", "")),
         "prep": str(getattr(cfg, "prep", "cpu")),
+        "norm_on_gpu": bool(getattr(cfg, "norm_on_gpu", True)),
+        "norm_contract": NORM_CONTRACT,
         "resize": int(SIDE),
         "crop": int(CROP),
         "feature_dim": int(feature_dim),

@@ -95,6 +95,11 @@ def run(job_q, msg_q, slot_q, shm_name, slot_bytes, cfg,
                 gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
                 _binary, hu, fp = extract_binary_features(gray, cfg)
                 md5 = _md5_of(base, box)
+                if crop.nbytes > slot_bytes:
+                    raise ValueError(
+                        f"瓦片缓冲超出共享内存槽位: crop={crop.shape} "
+                        f"({crop.nbytes} B) > slot={slot_bytes} B"
+                    )
                 slot = slot_q.get()
                 off = slot * slot_bytes
                 shm_view[off:off + crop.nbytes] = crop.tobytes()

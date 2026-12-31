@@ -102,6 +102,7 @@ class OpenVINOExtractor:
         self.decode_workers = _auto_decode_workers(cfg, False)
         self.use_fp16 = False
         self.norm_on_gpu = False
+        self._forward_normalizes = (str(getattr(cfg, "prep", "cpu")) == "torch")
         self._compiled: Dict[int, object] = {}
         self._compile_lock = threading.Lock()
         self._model_path = resolve_model_path(cfg)
@@ -156,6 +157,10 @@ class OpenVINOExtractor:
                 arr = torch.stack(tensors, dim=0).detach().cpu().numpy()
             arr = np.ascontiguousarray(arr, dtype=np.float32)
             n = int(arr.shape[0])
+            if getattr(self, "_forward_normalizes", False) or (
+                    str(getattr(self.cfg, "prep", "cpu")) == "torch"):
+                arr = (arr - self._mean.reshape(1, 3, 1, 1)) / self._std.reshape(1, 3, 1, 1)
+                arr = np.ascontiguousarray(arr, dtype=np.float32)
             # OpenVINO 对 batch 形状敏感；统一补齐到固定批，避免 dedup/尾批
             # 触发不同 batch 的重复编译（实测每次 4~6 秒）。
             target = int(self.batch) if n <= int(self.batch) else n
@@ -170,10 +175,28 @@ class OpenVINOExtractor:
             LOGGER.warning("OpenVINO 批次前向失败（%d 张）: %r", len(tensors), e)
             return None
 
-    # 以下方法从 ResNetExtractor 借用（不调用其 __init__）
+    # stream_decode 从 ResNetExtractor 借用；forward_rgb 独立实现避免传 device="openvino" 给 torch
     stream_decode = None
-    forward_rgb = None
-    forward_gpu = None
+
+    def forward_rgb(self, rgbs):
+        import time as _t
+        if not rgbs:
+            return None
+        t0 = _t.perf_counter()
+        tensors = [self.prep(rgb) for rgb in rgbs]
+        t1 = _t.perf_counter()
+        if getattr(self, "capture_prep", False):
+            import torch
+            _dt = torch.float32 if getattr(self, "capture_dtype", "fp16") == "fp32" else torch.float16
+            self.last_prepared_cpu = torch.stack(tensors, dim=0).to(dtype=_dt, device="cpu")
+        else:
+            self.last_prepared_cpu = None
+        out = self._forward(tensors)
+        self.last_times = (t1 - t0, 0.0, _t.perf_counter() - t1)
+        return out
+
+    def forward_gpu(self, rgbs_dev):
+        raise NotImplementedError("OpenVINO 后端不支持直接消费 CUDA 张量")
 
     def extract_batch(self, paths, progress=None, frame_sink=None):
         """用同一条 stream_decode 流水线，避免继承 torch 的 extract_batch。"""
@@ -190,10 +213,13 @@ class OpenVINOExtractor:
                                   on_batch=on_batch)
 
     def extract_one(self, path):
-        """查询图用与建库相同的 batch 形状（重复填充），避免 batch1 核/布局差异。"""
-        n = max(1, int(self.batch))
-        ok, feats = self.stream_decode([path] * n)
-        if not ok or feats is None or len(feats) == 0:
+        """单次解码查询图，交由 _forward 自动零填充到固定 batch 形状，避免重复解码 N 次。"""
+        from .fine import _prepare_one
+        t = _prepare_one(path, self.transform, prep_fn=self.prep)
+        if t is None:
+            return None
+        feats = self._forward([t])
+        if feats is None or len(feats) == 0:
             return None
         out = np.asarray(feats[0], dtype=np.float32)
         norm = float(np.linalg.norm(out))
@@ -230,8 +256,7 @@ def create_extractor(cfg):
 # 绑定继承方法（避免复制整段解码流水线）
 def _bind_methods():
     from .fine import ResNetExtractor
-    for name in ("stream_decode", "forward_rgb", "forward_gpu"):
-        setattr(OpenVINOExtractor, name, getattr(ResNetExtractor, name))
+    OpenVINOExtractor.stream_decode = ResNetExtractor.stream_decode
 
 
 _bind_methods()

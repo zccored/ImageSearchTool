@@ -28,6 +28,24 @@
   `add/add_tiles` 自动对齐，避免新旧行混空间；白化侧车与瓦片查询侧同步修正。
 - **界面/CLI**：新增「预处理实现(cpu/torch)」「GPU 批量预处理张数」；`--prep` / `--prep-batch`。
 
+## v3.5.2-beta 更新摘要（2027-01-01）
+
+> 分支：`bugfix/v3.5.2-beta-zccored-2027.01.01` · 本次改动为 bugfix / 稳定性预发行，不是已验证的性能优化版。
+> 完整说明见 [`.github/release-notes.md`](.github/release-notes.md)。
+
+- **P0 正确性**：混合批次检查点、`extract_batch` 归一化、跨 CUDA/CPU/OpenVINO 归一化、
+  多进程瓦片 `min_side` 槽位、瓦片前向故障重试、PNG 解压预期值上限保护均修复。
+- **内存防崩**：`stream_decode` 增加字节预算与在途上限，及时释放解码字节、原始 RGB、
+  张量和 GPU 中间结果；保留队首防死锁路径。
+- **检查点/缓存签名**：`FeatureCheckpoint` 增加 `norm_contract` / `norm_on_gpu` 严格校验；
+  `TorchPrepCache` 升级到 v3；旧检查点/旧缓存不会静默混用。
+- **分盘插件**：支持多热图源、唯一热分盘、全量/增量同步、锁定/解锁、MD5/大小校验、
+  删除原图前置条件保护、复制阶段进度与完整 CLI（`disk-split`、`add --use-hot-sources`、
+  `stats --json`）。
+- **明确不包含**：纯性能实验（无序解码、GPU 预处理流、PNG RGB/SIMD 旁路、异步检查点、
+  同大小预去重、`Config.prep` 默认改 `torch`）已回退；本版不宣称整体提速。
+  已知历史测试失败与未运行脚本见发布说明。
+
 ## 目录结构
 
 ```text

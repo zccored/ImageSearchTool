@@ -26,6 +26,25 @@ from . import tile_mp_worker as W
 _SLOT_BATCH = 64
 
 
+def _spawn_safe() -> bool:
+    """防止 Windows spawn 模式下无 __main__ 守卫的顶层脚本递归拉起子进程风暴。"""
+    if mp.current_process().name != "MainProcess":
+        return False
+    if os.name != "nt":
+        return True
+    main_mod = sys.modules.get("__main__")
+    main_file = getattr(main_mod, "__file__", None)
+    if not main_file:
+        # python -c / REPL 交互模式在 Windows 下无法安全 spawn 模块入口
+        return False
+    try:
+        with open(main_file, "r", encoding="utf-8", errors="ignore") as fh:
+            src = fh.read()
+        return "__main__" in src
+    except OSError:
+        return False
+
+
 def resolve_tile_backend(cfg, frame_sink=None) -> str:
     """auto/threads/processes -> threads|processes（保守判定，失败由调用方兜底）。"""
     mode = str(getattr(cfg, "tile_backend", "auto") or "auto").lower()
@@ -35,18 +54,28 @@ def resolve_tile_backend(cfg, frame_sink=None) -> str:
         return "threads"
     if str(getattr(cfg, "prep", "cpu")) != "torch":
         return "threads"                    # 非 GPU 预处理路径语义不同
-    if mode == "processes":
-        return "processes"
-    if getattr(sys, "frozen", False):
-        # 打包版默认仍走线程；等 freeze_support 全链路验证后再放开 auto
+    backend = str(getattr(cfg, "backend", "auto") or "auto").strip().lower()
+    if backend not in ("auto", "torch", "pytorch"):
+        return "threads"                    # OpenVINO 等非 torch CUDA 后端强制走线程
+    dev_cfg = str(getattr(cfg, "device", "auto") or "auto").strip().lower()
+    if dev_cfg != "auto" and not dev_cfg.startswith("cuda"):
+        return "threads"
+    if not _spawn_safe():
         return "threads"
     try:
         import torch
         cuda = bool(torch.cuda.is_available())
     except Exception:                       # noqa: BLE001
         cuda = False
+    if not cuda:
+        return "threads"
+    if mode == "processes":
+        return "processes"
+    if getattr(sys, "frozen", False):
+        # 打包版默认仍走线程；等 freeze_support 全链路验证后再放开 auto
+        return "threads"
     cpu = os.cpu_count() or 4
-    return "processes" if (cuda and cpu >= 8) else "threads"
+    return "processes" if cpu >= 8 else "threads"
 
 
 def _resolve_workers(cfg) -> int:
@@ -61,11 +90,18 @@ def build_tiles_mp(engine, prefix: str, paths, *, progress=None,
                    pre_max: int) -> int:
     """多进程收集 + 父进程 GPU 前向 + 复用 `_save_tiles` 落盘。返回新增块数。"""
     cfg = engine.cfg
+    ex = engine._get_extractor()
+    ex_dev = str(getattr(ex, "device", "") or "")
+    if not ex_dev.startswith("cuda"):
+        raise RuntimeError(
+            f"多进程瓦片后端仅支持 CUDA 提取器，当前 device={ex_dev!r}"
+        )
+    dev = torch.device(ex_dev)
     n = len(paths)
     old_n = engine.coarse.size
     workers = _resolve_workers(cfg)
     slots = max(64, workers * 8)
-    side = int(tile + math.ceil(tile * float(overlap)) + 2)
+    side = max(int(tile + math.ceil(tile * float(overlap)) + 2), int(min_side))
     slot_bytes = side * side * 3
 
     ctx = mp.get_context("spawn")
@@ -89,27 +125,39 @@ def build_tiles_mp(engine, prefix: str, paths, *, progress=None,
         for i, path in enumerate(paths):
             job_q.put((i, path))
 
-        ex = engine._get_extractor()
-        dev = torch.device(ex.device)
         pending = []        # [(img, ti, rec, gpu_uint8)]
-        rows = []           # [(img, ti, feat)]
+        row_map = {}        # {(img, ti): feat}，重试覆盖避免重复行
         rec_map = {}
         done_imgs = 0
         tiles = 0
         errors = 0
         retries = {}
 
+        def _purge_image(bad_i: int):
+            if pending:
+                pending[:] = [p for p in pending if p[0] != bad_i]
+            for k in [k for k in rec_map if k[0] == bad_i]:
+                del rec_map[k]
+            for k in [k for k in row_map if k[0] == bad_i]:
+                del row_map[k]
+
         def flush():
             if not pending:
                 return
             ts = [p[3] for p in pending]
             feats = ex.forward_gpu(ts)
+            if feats is None or len(feats) != len(pending):
+                got_n = 0 if feats is None else len(feats)
+                raise RuntimeError(
+                    f"多进程瓦片 GPU 前向失败或行数不匹配"
+                    f"（期望 {len(pending)}，实际 {got_n}）"
+                )
             for (img, ti, _rec, _gpu), row in zip(pending, feats):
-                vec = row.astype(np.float32)
+                vec = np.array(row, dtype=np.float32, copy=True)
                 nn = float(np.linalg.norm(vec))
                 if nn > 1e-8:
                     vec /= nn
-                rows.append((img, ti, vec))
+                row_map[(img, ti)] = vec
             pending.clear()
             del ts
 
@@ -128,6 +176,7 @@ def build_tiles_mp(engine, prefix: str, paths, *, progress=None,
                 continue
             if msg[0] == "err":
                 _kind, bad_idx, bad_path, err = msg
+                _purge_image(bad_idx)
                 if retries.get(bad_idx, 0) < 1:
                     retries[bad_idx] = 1
                     job_q.put((bad_idx, bad_path))
@@ -183,9 +232,9 @@ def build_tiles_mp(engine, prefix: str, paths, *, progress=None,
         except Exception as e:                           # noqa: BLE001
             LOGGER.debug("共享内存清理告警: %r", e)
 
-    order = sorted(range(len(rows)), key=lambda i: (rows[i][0], rows[i][1]))
-    feats = np.stack([rows[i][2] for i in order]) if order else np.empty((0, 512))
-    recs = [rec_map[(rows[i][0], rows[i][1])] for i in order]
+    order = sorted(row_map.keys())
+    feats = np.stack([row_map[k] for k in order]) if order else np.empty((0, 512))
+    recs = [rec_map[k] for k in order]
     with engine.coarse.append_transaction():
         accepted = engine.coarse.add_results([r.path for r in recs], recs)
     keep = [i for i, ok in enumerate(accepted) if ok]

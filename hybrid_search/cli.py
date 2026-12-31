@@ -116,8 +116,8 @@ def _add_feature_args(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--big-decode-conc", type=int, default=16,
                     help="大图(>12MP)解码并发上限（受内存约束，14核/16GB 建议 "
                          "16~20；1=串行）")
-    sp.add_argument("--tile-decode-slots", type=int, default=18,
-                    help="瓦片建库同时解码的原图数上限（配合上面并发门）")
+    sp.add_argument("--tile-decode-slots", type=int, default=None,
+                    help="瓦片建库同时解码的原图数上限（配合上面并发门；不指定时取 Config 默认 24）")
     sp.add_argument("--tile-flush-ms", type=int, default=20,
                     help="瓦片建库 GPU 批最长等待毫秒（小=批碎，大=批整）")
     sp.add_argument("--fast-load", action="store_true",
@@ -181,8 +181,8 @@ def _apply_feature_args(cfg: Config, a: argparse.Namespace) -> None:
     cfg.png_fast_scratch_mb = float(_val(a, "png_fast_scratch_mb",
                                          getattr(cfg, "png_fast_scratch_mb", 32.0)))
     cfg.big_decode_conc = int(_val(a, "big_decode_conc", cfg.big_decode_conc))
-    cfg.tile_decode_slots = int(_val(a, "tile_decode_slots",
-                                     cfg.tile_decode_slots))
+    if _val(a, "tile_decode_slots", None) is not None:
+        cfg.tile_decode_slots = int(a.tile_decode_slots)
     cfg.tile_flush_ms = int(_val(a, "tile_flush_ms", cfg.tile_flush_ms))
     if _flag(a, "fast_load", False):          # store_true：只在显式传参时覆盖 Config
         cfg.fast_load = True

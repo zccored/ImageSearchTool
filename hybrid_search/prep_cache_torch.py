@@ -26,9 +26,13 @@ DIR_FP32 = "prep_cache_torch_fp32"
 DIR_U16 = "prep_cache_torch_u16"
 
 
+NORM_CONTRACT = "u01_in_forward_v1"
+
+
 def _sig_of(model: str, side: int, crop: int, dtype: str) -> str:
-    # v2: 旧缓存可能来自不同预处理/后端，必须整体失效，避免错误特征入索引
-    raw = f"{model}|resize{side}|crop{crop}|torch|{dtype}|v2".encode("utf-8")
+    # v3: 显式绑定统一归一化契约（缓存只存 [0,1]，由各后端 _forward 统一执行一次 ImageNet 归一化），
+    # 使 v2 及更早缓存整体失效，彻底关闭旧语义混入风险。
+    raw = f"{model}|resize{side}|crop{crop}|torch|{dtype}|{NORM_CONTRACT}|v3".encode("utf-8")
     return hashlib.sha1(raw).hexdigest()[:16]
 
 

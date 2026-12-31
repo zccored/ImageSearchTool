@@ -44,7 +44,44 @@ from PIL import Image
 from .config import Config
 from .io_utils import LOGGER, decode_rgb, read_bytes
 
-_PREP_QUEUE_DEPTH = 3        # 双缓冲再加深：队列里最多同时存几批已预处理张量
+_PREP_QUEUE_DEPTH = 2        # 预取队列批数上限（同时受字节预算自适应约束）
+
+
+def _item_nbytes(x) -> int:
+    """估算解码产物占用的主机字节数（numpy 数组或 torch CPU 张量）。"""
+    if x is None:
+        return 0
+    nb = getattr(x, "nbytes", None)
+    if nb is not None:
+        return int(nb)
+    if hasattr(x, "element_size") and hasattr(x, "nelement"):
+        try:
+            return int(x.element_size() * x.nelement())
+        except Exception:  # noqa: BLE001
+            return 0
+    return 0
+
+
+def _stream_byte_budgets(cfg: Optional[Config] = None) -> Tuple[int, int]:
+    """按物理内存与 prep_px_budget_mp 计算解码流水线 (单批字节上限, 总驻留字节上限)。
+
+    背景：prep='torch' 且 prep_batch>0 时解码线程直接交接完整 RGB 数组（大图降采样后仍达
+    10~24 MB/张）；若仅按批数排队（3×256 + 滑窗 ≈ 1320 张），大图密集区会积压 15 GB+
+    未压缩像素并耗尽 Windows 提交内存（Event 2004 / cv2 0xC0000005）。
+    160 MB 下限保证 [3,224,224] fp32 张量（256 张 ≈ 154 MB）不拆批。
+    """
+    total_ram = 16 * (1024 ** 3)
+    try:
+        import psutil
+        total_ram = int(psutil.virtual_memory().total)
+    except Exception:  # noqa: BLE001
+        pass
+    px_mp = float(getattr(cfg, "prep_px_budget_mp", 40.0) or 40.0) if cfg is not None else 40.0
+    px_bytes = int(max(0.0, px_mp) * 1_000_000 * 3)
+    chunk_cap = max(160 * (1024 ** 2), px_bytes)
+    ram_total_cap = max(384 * (1024 ** 2), min(2048 * (1024 ** 2), int(total_ram * 0.05)))
+    total_cap = max(chunk_cap * 2, ram_total_cap)
+    return chunk_cap, total_cap
 
 
 _CUDA_FALLBACK_WARNED = False
@@ -189,6 +226,7 @@ def _prepare_one(path: str, transform, frame_sink=None, prep_fn=None) -> Optiona
     if data is None:
         return None
     rgb = decode_rgb(data)
+    del data
     if rgb is None:
         return None
     if frame_sink is not None:
@@ -265,9 +303,12 @@ class ResNetExtractor:
         import torchvision.transforms as transforms
         self._mean = np.asarray([0.485, 0.456, 0.406], dtype=np.float32)
         self._std = np.asarray([0.229, 0.224, 0.225], dtype=np.float32)
-        # 归一化搬 GPU：仅 CUDA 有意义（CPU 场景省不了时间，反而多一次搬运）
+        # 归一化搬 GPU：仅 CUDA 有意义；另外 prep='torch' 统一输出 [0,1]，在任意设备上由 _forward 归一化一次
         self.norm_on_gpu = bool(getattr(cfg, "norm_on_gpu", True)) \
             and self.device == "cuda"
+        self._forward_normalizes = bool(
+            self.norm_on_gpu or str(getattr(cfg, "prep", "cpu")) == "torch"
+        )
         import torch
         self._mean_t = torch.as_tensor(self._mean, device=self.device).view(3, 1, 1)
         self._std_t = torch.as_tensor(self._std, device=self.device).view(3, 1, 1)
@@ -317,30 +358,32 @@ class ResNetExtractor:
     def forward_rgb(self, rgbs):
         """单线程批量预处理：uint8 HWC 列表 → GPU resize/crop → 一次前向。
 
-        与 `_prepare_one` 不同，这里的 resize/crop 只在 GPU 上由一个线程发起，
-        避免 20 个解码线程各自 H2D/插值造成的串行化与往返开销。
+        逐张流式写入预分配 [N,3,224,224] 缓冲并立即释放中间大图张量，避免 256 张
+        变尺寸 float32 GPU 张量同时驻留推高 WDDM 提交内存。
         """
         from .prep_torch import transform_to_device
         import torch
         import time as _t
+        if not rgbs:
+            return None
         t0 = _t.perf_counter()
-        tensors = [transform_to_device(rgb, self.device) for rgb in rgbs]
-        t1 = _t.perf_counter()
-        # 预分配一个批次缓冲，逐张 copy_（stack 256 个 GPU 张量约 52ms，拷贝约 6ms）
-        dev = tensors[0].device if tensors else self.device
-        batched = torch.empty((len(tensors), 3, 224, 224), device=dev,
+        dev = "cpu" if (str(self.device).startswith("cuda")
+                        and not torch.cuda.is_available()) else self.device
+        batched = torch.empty((len(rgbs), 3, 224, 224), device=dev,
                               dtype=torch.float32)
-        for i, t in enumerate(tensors):
+        for i, rgb in enumerate(rgbs):
+            t = transform_to_device(rgb, dev)
             batched[i].copy_(t)
-        t2 = _t.perf_counter()
+            del t
+        t1 = _t.perf_counter()
         if getattr(self, "capture_prep", False):
-            # 仅首次建库/缓存未命中时抓一份 CPU 张量写缓存；精度随缓存格式
             _dt = torch.float32 if getattr(self, "capture_dtype", "fp16") == "fp32" else torch.float16
             self.last_prepared_cpu = batched.detach().to(dtype=_dt, device="cpu")
         else:
             self.last_prepared_cpu = None
         out = self._forward([batched])
-        self.last_times = (t1 - t0, t2 - t1, _t.perf_counter() - t2)
+        del batched
+        self.last_times = (t1 - t0, 0.0, _t.perf_counter() - t1)
         return out
 
     def forward_gpu(self, rgbs_dev) -> Optional[np.ndarray]:
@@ -354,8 +397,9 @@ class ResNetExtractor:
         from .prep_torch import SIDE, CROP
         if not rgbs_dev:
             return None
-        out = []
-        for g in rgbs_dev:
+        batched = torch.empty((len(rgbs_dev), 3, CROP, CROP),
+                              device=rgbs_dev[0].device, dtype=torch.float32)
+        for i, g in enumerate(rgbs_dev):
             h, w = int(g.shape[0]), int(g.shape[1])
             t = g.permute(2, 0, 1).unsqueeze(0).float().div_(255.0)
             sc = SIDE / float(min(h, w))
@@ -365,12 +409,11 @@ class ResNetExtractor:
                               antialias=True, align_corners=False)
             top = (nh - CROP) // 2
             left = (nw - CROP) // 2
-            out.append(t[0, :, top:top + CROP, left:left + CROP])
-        batched = torch.empty((len(out), 3, CROP, CROP), device=out[0].device,
-                              dtype=torch.float32)
-        for i, t in enumerate(out):
-            batched[i].copy_(t)
-        return self._forward([batched])
+            batched[i].copy_(t[0, :, top:top + CROP, left:left + CROP])
+            del t
+        out = self._forward([batched])
+        del batched
+        return out
 
     def _forward(self, tensors) -> Optional[np.ndarray]:
         """一组 CPU 张量 -> 归一化前特征矩阵（单次前向，autocast 可选）。
@@ -391,7 +434,7 @@ class ResNetExtractor:
                     if self._tile_scale_lut is None:
                         raise ValueError("uint8 瓦片输入需要 CUDA 归一化路径")
                     batch_t = self._tile_scale_lut[batch_t.long()]
-                if self.norm_on_gpu:
+                if getattr(self, "_forward_normalizes", self.norm_on_gpu):
                     # float32 精确归一化（不进入 autocast，避免 fp16 舍入漂移）
                     batch_t = batch_t.sub(self._mean_t).div_(self._std_t)
                 if self.use_fp16:
@@ -451,16 +494,20 @@ class ResNetExtractor:
             return [], None
         t0 = time.time()
         n = len(paths)
-        n_batches = (n + self.batch - 1) // self.batch
+        chunk_cap, total_cap = _stream_byte_budgets(self.cfg)
         prep_q: "queue.Queue" = queue.Queue(maxsize=_PREP_QUEUE_DEPTH)
+        cond = threading.Condition()
+        live_bytes = 0
 
         def producer():
+            nonlocal live_bytes
             task_q: "queue.Queue" = queue.Queue()
-            results: List = [None] * n
+            results: dict = {}
             stop = threading.Event()
-            cond = threading.Condition()
+            done_count = 0
 
             def worker():
+                nonlocal live_bytes, done_count
                 while not stop.is_set():
                     try:
                         idx, path = task_q.get(timeout=0.2)
@@ -473,8 +520,11 @@ class ResNetExtractor:
                     except Exception as e:  # noqa: BLE001
                         LOGGER.debug("解码失败 %s: %r", path, e)
                         r = (None, None)
-                    results[idx] = r
+                    b = _item_nbytes(r[0])
                     with cond:
+                        results[idx] = (r, b)
+                        done_count += 1
+                        live_bytes += b
                         cond.notify_all()
                     task_q.task_done()
 
@@ -483,36 +533,58 @@ class ResNetExtractor:
             for t in threads:
                 t.start()
             try:
-                # 滑动窗口：始终提前投递 batch + 2×workers 个任务；
-                # 批内最后一张完成即可发批，此时其余解码线程已在处理下一批，
-                # 从而消除旧实现 task_q.join() 的“批尾等最长一张”气泡。
+                # 滑动窗口 + 字节背压：保持 2×workers 个在途解码任务消除批尾气泡，
+                # 同时把驻留像素总字节限制在 total_cap 内，大图密集区达到 chunk_cap 即提前发批；
+                # 对队首 nxt == start 无条件放行以防单张超大图像超过 total_cap 时死锁。
                 batch = max(1, int(self.batch))
-                inflight = batch + max(1, int(self.decode_workers)) * 2
+                active_win = max(2, int(self.decode_workers) * 2)
+                max_lookahead = batch + active_win
                 nxt = 0
                 start = 0
                 while start < n:
                     end = min(n, start + batch)
                     with cond:
-                        while nxt < n and (nxt - start) < inflight:
-                            task_q.put((nxt, paths[nxt]))
-                            nxt += 1
-                        while any(results[i] is None for i in range(start, end)):
-                            cond.wait(0.5)
-                            if not any(t.is_alive() for t in threads):
+                        while True:
+                            while (nxt < n
+                                   and (nxt - start) < max_lookahead
+                                   and ((nxt - done_count) < active_win or nxt == start)
+                                   and (nxt == start or live_bytes < total_cap)):
+                                task_q.put((nxt, paths[nxt]))
+                                nxt += 1
+                            ready_end = start
+                            acc_bytes = 0
+                            hit_cap = False
+                            while ready_end < end and ready_end in results:
+                                _r, _b = results[ready_end]
+                                acc_bytes += _b
+                                ready_end += 1
+                                if acc_bytes >= chunk_cap:
+                                    hit_cap = True
+                                    break
+                            if (ready_end == end
+                                    or hit_cap
+                                    or (ready_end > start and live_bytes >= total_cap)):
                                 break
-                    ok, tensors, payloads = [], [], []
-                    for i in range(start, end):
-                        r = results[i]
-                        results[i] = None
-                        if r is None:
-                            continue
-                        t, pl = r
-                        if t is not None:
-                            ok.append(paths[i])
-                            tensors.append(t)
-                            payloads.append(pl)
-                    prep_q.put((start, end - start, ok, tensors, payloads))
-                    start = end
+                            if not any(t.is_alive() for t in threads) and task_q.empty():
+                                ready_end = max(ready_end, end)
+                                break
+                            cond.wait(0.2)
+                        ok, tensors, payloads = [], [], []
+                        batch_bytes = 0
+                        for i in range(start, ready_end):
+                            r, b = results.pop(i, ((None, None), 0))
+                            t, pl = r
+                            if t is not None:
+                                ok.append(paths[i])
+                                tensors.append(t)
+                                payloads.append(pl)
+                                batch_bytes += b
+                            elif b:
+                                live_bytes = max(0, live_bytes - b)
+                        chunk_n = ready_end - start
+                        start = ready_end
+                        cond.notify_all()
+                    prep_q.put((start - chunk_n, chunk_n, ok, tensors, payloads, batch_bytes))
                 prep_q.put(None)
             except Exception as e:  # noqa: BLE001
                 prep_q.put(("ERR", e))
@@ -524,33 +596,38 @@ class ResNetExtractor:
 
         all_feats: List[np.ndarray] = []
         all_ok: List[str] = []
-        got = 0
         processed = 0
-        while got < n_batches:
+        while True:
             item = prep_q.get()
-            got += 1
             if item is None:
                 break
             if isinstance(item, tuple) and item and item[0] == "ERR":
                 LOGGER.error("解码流水线异常: %r", item[1])
                 raise RuntimeError(f"解码流水线失败: {item[1]!r}")
-            start, chunk_n, ok, tensors, payloads = item
-            processed += chunk_n
-            if progress:
-                try:
-                    progress(processed, n)
-                except Exception:  # noqa: BLE001 —— 进度回调异常不得影响任务
-                    pass
-            if not tensors:
-                continue
+            start, chunk_n, ok, tensors, payloads, batch_bytes = item
             try:
-                ok_sub, rows = on_batch(ok, tensors, payloads)
-            except Exception as e:  # noqa: BLE001 —— 回调失败整批跳过
-                LOGGER.warning("融合批次处理失败（%d 张）已跳过: %r", len(ok), e)
-                ok_sub, rows = [], None
-            if rows is not None and rows.shape[0] > 0:
-                all_feats.append(np.asarray(rows, dtype=np.float32))
-                all_ok.extend(ok_sub)
+                processed += chunk_n
+                if progress:
+                    try:
+                        progress(processed, n)
+                    except Exception:  # noqa: BLE001 —— 进度回调异常不得影响任务
+                        pass
+                if not tensors:
+                    continue
+                try:
+                    ok_sub, rows = on_batch(ok, tensors, payloads)
+                except Exception as e:  # noqa: BLE001 —— 回调失败整批跳过
+                    LOGGER.warning("融合批次处理失败（%d 张）已跳过: %r", len(ok), e)
+                    ok_sub, rows = [], None
+                if rows is not None and rows.shape[0] > 0:
+                    all_feats.append(np.asarray(rows, dtype=np.float32))
+                    all_ok.extend(ok_sub)
+            finally:
+                ok = tensors = payloads = item = None
+                if batch_bytes:
+                    with cond:
+                        live_bytes = max(0, live_bytes - batch_bytes)
+                        cond.notify_all()
         thr.join(timeout=5)
 
         if not all_feats:
@@ -657,19 +734,16 @@ class ResNetExtractor:
                     pass
             if not tensors:
                 continue
-            try:
-                with torch.no_grad():
-                    batch_t = torch.stack(tensors, dim=0).to(self.device)
-                    if self.use_fp16:
-                        with torch.autocast(device_type="cuda", dtype=torch.float16):
-                            feats = self.model(batch_t)
-                    else:
-                        feats = self.model(batch_t)
-                    feats = feats.float().cpu().numpy()
-                all_feats.append(feats)
-                ok_paths.extend(ok)
-            except Exception as e:  # noqa: BLE001 —— 单批前向失败不影响后续
-                LOGGER.warning("精排批次前向失败（%d 张）已跳过: %r", len(ok), e)
+            feats = self._forward(tensors)
+            if feats is None:
+                LOGGER.warning("精排批次前向失败（%d 张）已跳过", len(ok))
+                continue
+            if len(feats) != len(ok):
+                LOGGER.warning("精排批次前向行数不匹配（期望 %d，实际 %d）已跳过",
+                               len(ok), len(feats))
+                continue
+            all_feats.append(feats)
+            ok_paths.extend(ok)
         thr.join(timeout=5)
 
         if not all_feats:

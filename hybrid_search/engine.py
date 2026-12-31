@@ -43,6 +43,31 @@ from .store import IndexFiles, meta_of
 from . import whiten
 
 
+def _resolve_db_root(prefix: str, img_dir: Optional[str] = None,
+                     paths: Optional[List[str]] = None,
+                     prev_root: str = "") -> str:
+    """推导真实的图库根目录（修复旧实现把 .gallery_index 索引目录写入 meta['db_root'] 的问题）。"""
+    if img_dir:
+        return os.path.abspath(img_dir)
+    if prev_root:
+        norm_prev = os.path.normpath(str(prev_root))
+        if os.path.basename(norm_prev).lower() != ".gallery_index":
+            return norm_prev
+    idx_dir = os.path.dirname(os.path.abspath(prefix))
+    if os.path.basename(idx_dir).lower() == ".gallery_index":
+        return os.path.dirname(idx_dir)
+    if paths:
+        try:
+            sample_dirs = [os.path.dirname(os.path.abspath(p)) for p in paths[:256] if p]
+            if sample_dirs:
+                cp = os.path.commonpath(sample_dirs)
+                if cp:
+                    return cp
+        except ValueError:
+            pass
+    return idx_dir
+
+
 def _wrap_frame(frame_sink, phase: str):
     """给可视化帧回调绑阶段标记（None -> None）。"""
     if frame_sink is None:
@@ -168,6 +193,7 @@ class HybridEngine:
             paths = paths[:limit]
 
         self._active_prefix = prefix
+        self._active_db_root = _resolve_db_root(prefix, img_dir, paths)
         self._prep_cache = self._make_prep_cache(prefix)
         has_fine = False
         feat_dim = None
@@ -224,6 +250,9 @@ class HybridEngine:
         elif limit is not None and limit > 0:
             paths = paths[:limit]
         self._active_prefix = prefix
+        self._active_db_root = _resolve_db_root(
+            prefix, img_dir, paths,
+            prev_root=str((self.meta or {}).get("db_root", "")))
         self._prep_cache = self._make_prep_cache(prefix)
         old_n = self.coarse.size
         old_has_fine = self._fine_feats is not None
@@ -446,40 +475,46 @@ class HybridEngine:
                             if isinstance(t, np.ndarray) and t.ndim == 1]
                 raw_idx = [i for i, t in enumerate(sub_ts)
                            if isinstance(t, np.ndarray) and t.ndim >= 2]
+                used_idx = set(feat_idx) | set(raw_idx)
                 pre_idx = [i for i in range(len(sub_ts))
-                           if i not in set(feat_idx) and i not in set(raw_idx)]
-                dim = 512
-                rows = np.empty((len(sub_ts), dim), dtype=np.float32)
+                           if i not in used_idx]
+                parts = []
                 if feat_idx:
                     fv = np.stack([np.asarray(sub_ts[i], dtype=np.float32) for i in feat_idx])
-                    dim = fv.shape[1]
-                    rows = np.empty((len(sub_ts), dim), dtype=np.float32)
-                    rows[feat_idx] = fv
+                    parts.append((feat_idx, fv))
                 if raw_idx:
                     raw_ts = [sub_ts[i] for i in raw_idx]
                     fr = ex.forward_rgb(raw_ts)  # 批量 GPU 预处理 + 一次前向
-                    if fr is None or len(fr) != len(raw_ts):
+                    del raw_ts
+                    for i in raw_idx:
+                        sub_ts[i] = None
+                    if fr is None or len(fr) != len(raw_idx):
                         raise RuntimeError("融合精排返回空结果或行数不匹配")
-                    dim = fr.shape[1]
-                    rows = np.empty((len(sub_ts), dim), dtype=np.float32)
-                    rows[raw_idx] = fr
+                    parts.append((raw_idx, np.asarray(fr, dtype=np.float32)))
                     if tr is not None:
                         lt = getattr(ex, "last_times", (0.0, 0.0, 0.0))
-                        tr.append(("batch", t_f0, lt[0], lt[-1], len(raw_ts)))
+                        tr.append(("batch", t_f0, lt[0], lt[-1], len(raw_idx)))
                     cache = getattr(self, "_prep_cache", None)
                     prep_cpu = getattr(ex, "last_prepared_cpu", None)
                     if (cache is not None and hasattr(cache, "put_async")
-                            and prep_cpu is not None and len(prep_cpu) == len(raw_ts)):
+                            and prep_cpu is not None and len(prep_cpu) == len(raw_idx)):
                         for j, i in enumerate(raw_idx):
                             cache.put_async(sub_ok[i], prep_cpu[j], sub_pl[i])
                 if pre_idx:
                     fp_ = ex._forward([sub_ts[i] for i in pre_idx])  # noqa: SLF001
                     if fp_ is None or len(fp_) != len(pre_idx):
                         raise RuntimeError("融合精排返回空结果或行数不匹配")
-                    dim = fp_.shape[1]
-                    if rows.shape[1] != dim:
-                        rows = np.empty((len(sub_ts), dim), dtype=np.float32)
-                    rows[pre_idx] = fp_
+                    parts.append((pre_idx, np.asarray(fp_, dtype=np.float32)))
+                if not parts:
+                    return [], None
+                dim = parts[0][1].shape[1]
+                for _idxs, arr in parts:
+                    if arr.ndim != 2 or arr.shape[1] != dim:
+                        raise RuntimeError(
+                            f"融合精排特征维度不一致：{arr.shape} vs dim={dim}")
+                rows = np.empty((len(sub_ts), dim), dtype=np.float32)
+                for idxs, arr in parts:
+                    rows[idxs] = arr
                 rows = rows.astype(np.float32)
                 norms = np.linalg.norm(rows, axis=1, keepdims=True)
                 norms[norms < 1e-8] = 1.0
@@ -557,6 +592,7 @@ class HybridEngine:
                         if md5 in seen:
                             return None, None
                 rgb = decode_rgb(data)
+                del data
                 t_dec = time.perf_counter() if tr is not None else 0.0
                 if rgb is None:
                     return None, None
@@ -694,8 +730,10 @@ class HybridEngine:
         files.save_coarse(st["paths"], st["md5s"], st["hu"], st["fp"],
                           st["hu_mean"], st["hu_std"], boxes=st.get("boxes"),
                           sidecar=side)
+        db_root = getattr(self, "_active_db_root", "") or _resolve_db_root(
+            files.prefix, paths=st["paths"])
         meta = meta_of(self.cfg, self.coarse.size,
-                       os.path.dirname(files.coarse_path), has_fine, feature_dim,
+                       db_root, has_fine, feature_dim,
                        storage=self._storage)
         files.save_meta(meta)
         fine_txt = (f"，精排 {human_bytes(files.fine_size())}"

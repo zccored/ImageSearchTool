@@ -64,7 +64,7 @@ W:\ImageSearchPackage\ImageSearch\ImageSearchCLI.exe <子命令> [参数]
 | `--png-decoder` | Config 默认 `libdeflate` | `cv2/imagecodecs/pillow/libdeflate/libdeflate_compat` |
 | `--png-fast-scratch-mb` | 32 | libdeflate 每线程 scratch 上限 MB |
 | `--big-decode-conc` | 16 | >12MP 大图解码并发上限 |
-| `--tile-decode-slots` | 18 | 瓦片建库同时解码原图数 |
+| `--tile-decode-slots` | Config 默认 `24` | 瓦片建库同时解码原图数 |
 | `--tile-flush-ms` | 20 | 瓦片 GPU 批最长等待毫秒 |
 | `--fast-load` | 不覆盖（Config 默认开） | 显式写侧车 `.npy` 快载格式 |
 | `--no-prep-cache` | 关闭 | 关闭预处理缓存 |

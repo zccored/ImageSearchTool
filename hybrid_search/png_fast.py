@@ -462,6 +462,9 @@ def decode_rgb(data: bytes) -> Optional[np.ndarray]:
 
     channels = 4 if ctype == _CT_RGBA else 3
     expect = h * (w * channels + 1)
+    if expect <= 0 or expect > (1 << 31):
+        _bump("fallback_toobig")
+        return None
     ent = _ensure_handle()
     if ent is None:
         _bump("fallback_nodeps")
