@@ -1930,19 +1930,20 @@ class App:
             # 图源目录：热图源存在时只扫描该目录，避免把非热批次的
             # BMP 等文件一起扫进本次增量；热图源配置但离线时直接报错，
             # 不能退化成扫描整个主图库。
-            hot_srcs = disk_split.hot_sources(self.prefix)
-            if hot_srcs:
-                missing = [x for x in hot_srcs if not os.path.isdir(x)]
+            scan_srcs = disk_split.incremental_sources(self.prefix)
+            if scan_srcs:
+                missing = [x for x in scan_srcs if not os.path.isdir(x)]
                 if missing:
                     messagebox.showwarning(
-                        "提示", "热图源目录不存在或离线：\n" + "\n".join(missing))
+                        "提示", "热图源/自动索引图源目录不存在或离线：\n" +
+                        "\n".join(missing))
                     return
-                dirs = hot_srcs
+                dirs = scan_srcs
             else:
                 src_cfg = disk_split.load_config(self.prefix)
                 if src_cfg.get("sources") or getattr(self, "disk_split_sources", []):
                     messagebox.showwarning(
-                        "提示", "请先在图源目录中右键/置顶设置热图源")
+                        "提示", "请先设置手动热图源，或在自动索引目录中配置活页配对")
                     return
                 d = self.dir_var.get().strip()
                 if not d or not os.path.isdir(d):
@@ -1967,7 +1968,7 @@ class App:
 
     def _add_rescan_worker(self, prefix, dirs, cfg, perf, viz, recursive,
                            verify, title):
-        """分盘增量：重新扫描全部热图源，合并后交给 add_index。"""
+        """分盘增量：重新扫描本次源目录，合并后交给 add_index。"""
         paths = []
         seen = set()
         for d in dirs:

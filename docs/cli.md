@@ -113,9 +113,13 @@ ImageSearchCLI.exe add <img_dir> --prefix P [--limit N] [公共参数]
 
 # 从分盘配置的全部热图源增量（推荐流水线）
 ImageSearchCLI.exe add --prefix P --use-hot-sources [--limit N] [公共参数]
+
+# 自动索引目录已配对时，扫描全部手动图源并按配对口令路由
+ImageSearchCLI.exe add --prefix P --use-auto-sources [--limit N] [公共参数]
 ```
 
 - `--use-hot-sources` 与 `img_dir` 二选一；合并扫描 `hot_sources` 中全部目录、去重。
+- `--use-auto-sources` 扫描 `incremental_sources()`，即全部手动图源；同步按自动索引配对路由（未配对时所有源到热分盘）。
 - 要求分盘插件已启用且至少有一个热图源；任一路径不存在返回 2。
 - 索引成功后自动按 **热分盘** 增量复制（`incremental=True`）。
 - `delete_source=true` 时，只有目标 MD5 与索引一致才允许删除源图；否则中止删除。
@@ -234,6 +238,7 @@ ImageSearchCLI.exe disk-split --prefix P [动作] [配置项] [--json]
 - 配置修改前若 `locked=true`，必须 `--unlock`（或先单独解锁）；`--sync` 在锁定时需 `--unlock` 或 `--force`。
 - 图源必须位于 `source_root` 下（或等于 `source_root`）；分盘不能与 source_root 重叠。
 - 热图源可以多个，但必须是 `sources` 的子集；热分盘有且只有一个。
+- 自动索引配对字段 `active_sources` / `index_targets` 同序号一一对应；未进入活页表的源跟随 `hot_target`，缺任一侧跳过。
 - `--add-source` 不会自动加为热图源，需要显式 `--add-hot-source`。
 - GUI 会在图源为空时自动列出直接子目录；CLI **不自动发现**，流水线应显式传 `--add-source`/`--add-hot-source`。
 - `--scan` 会把配置锁定；之后修改需解锁。
@@ -307,6 +312,8 @@ if ($LASTEXITCODE -ne 0) { throw "add failed: $LASTEXITCODE" }
     "hot_sources": ["C:/.../A"],
     "targets": ["D:/.../磁盘"],
     "hot_target": "D:/.../磁盘",
+    "active_sources": ["C:/.../B"],
+    "index_targets": ["E:/.../索引"],
     "index_exists": true,
     "index_count": 89728,
     "last_scan": "2026-12-20 21:00:00",

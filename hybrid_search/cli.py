@@ -242,6 +242,8 @@ def _split_status(prefix: str) -> dict:
         "hot_sources": list(c.get("hot_sources") or []),
         "targets": list(c.get("targets") or []),
         "hot_target": c.get("hot_target") or "",
+        "active_sources": list(c.get("active_sources") or []),
+        "index_targets": list(c.get("index_targets") or []),
         "index_exists": disk_split.index_exists(prefix),
         "index_count": n,
         "last_scan": c.get("last_scan") or "",
@@ -266,6 +268,11 @@ def _print_split_status(st: dict) -> None:
     print("热图源(%d):" % len(st["hot_sources"]))
     for x in st["hot_sources"]:
         print("  - " + x)
+    print("自动索引配对(%d):" % len(st.get("index_targets") or []))
+    for i, (s, t) in enumerate(zip(st.get("active_sources") or [],
+                                  st.get("index_targets") or []), 1):
+        if s or t:
+            print("  %d. %s -> %s" % (i, s or "（缺源）", t or "（缺目标）"))
     print("分盘(%d):" % len(st["targets"]))
     for x in st["targets"]:
         print("  - " + x + ("  [热索引]" if x == st["hot_target"] else ""))
@@ -356,6 +363,7 @@ def cmd_disk_split(cfg: Config, a: argparse.Namespace) -> int:
     if a.split_lock is True:
         c["locked"] = True
     if add_edit or a.split_lock is not None:
+        c = disk_split.reconcile_auto(c)
         disk_split.save_config(prefix, c)
 
     out = {"status": _split_status(prefix)}
@@ -414,21 +422,28 @@ def cmd_add(cfg: Config, a: argparse.Namespace) -> int:
     phases = 1
     p = _mk_progress(a, phases)
     try:
-        if _flag(a, "use_hot_sources", False):
+        use_auto = _flag(a, "use_auto_sources", False)
+        if use_auto or _flag(a, "use_hot_sources", False):
             if a.img_dir:
-                raise ValueError("--use-hot-sources 不能同时指定 img_dir")
+                raise ValueError("--use-auto-sources / --use-hot-sources 不能同时指定 img_dir")
             from . import disk_split
             scfg = disk_split.load_config(a.prefix)
             if not scfg.get("enabled"):
                 raise ValueError("分盘插件未启用：先 disk-split --enable")
-            hot = disk_split.hot_sources(a.prefix)
-            if not hot:
-                raise ValueError("没有热图源：先 disk-split --add-hot-source")
+            if use_auto:
+                srcs = disk_split.incremental_sources(a.prefix)
+                if not srcs:
+                    raise ValueError("自动索引没有可扫描源目录：先配置 sources / 自动索引配对")
+            else:
+                hot = disk_split.hot_sources(a.prefix)
+                if not hot:
+                    raise ValueError("没有热图源：先 disk-split --add-hot-source")
+                srcs = hot
             paths = []
             seen = set()
-            for d in hot:
+            for d in srcs:
                 if not os.path.isdir(d):
-                    raise FileNotFoundError("热图源不存在: " + d)
+                    raise FileNotFoundError("图源不存在: " + d)
                 for pth in collect_images(d, cfg.extensions):
                     k = os.path.normcase(os.path.abspath(pth))
                     if k not in seen:
@@ -957,8 +972,11 @@ def build_parser() -> argparse.ArgumentParser:
     _add_feature_args(sp)
     sp.add_argument("img_dir", nargs="?", default=None,
                     help="新增图片目录（与 --use-hot-sources 二选一）")
-    sp.add_argument("--use-hot-sources", action="store_true",
-                    help="不使用 img_dir，改为合并扫描 disk-split 的全部热图源")
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--use-hot-sources", action="store_true",
+                   help="不使用 img_dir，改为合并扫描 disk-split 的全部热图源")
+    g.add_argument("--use-auto-sources", action="store_true",
+                   help="不使用 img_dir，扫描自动索引配对涉及的源目录（启用配对后为全部手动图源）")
     sp.add_argument("--limit", type=int, default=None)
     sp.set_defaults(func=cmd_add)
 
@@ -1126,7 +1144,7 @@ def build_parser() -> argparse.ArgumentParser:
     g = sp.add_mutually_exclusive_group()
     g.add_argument("--full", action="store_true", help="--sync 复制到全部分盘（默认）")
     g.add_argument("--incremental", action="store_true",
-                   help="--sync 只复制到热分盘")
+                   help="--sync 增量：自动配对时按源目录路由，否则只复制到热分盘")
     sp.add_argument("--json", action="store_true", help="状态/扫描/同步输出 JSON")
     sp.set_defaults(func=cmd_disk_split)
     return p
