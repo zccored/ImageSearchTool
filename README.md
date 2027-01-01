@@ -1,4 +1,4 @@
-﻿# 二值法粗筛 + ResNet 精排 —— 混合图库检索系统
+# 二值法粗筛 + ResNet 精排 —— 混合图库检索系统
 
 ![ImageSearchTool](docs/brand/banner.svg)
 
