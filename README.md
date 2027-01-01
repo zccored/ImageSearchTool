@@ -13,9 +13,38 @@
 > 仓库内全部源文件头均带版权与许可声明（英文 + 中文双语，**不使用**
 > `SPDX-License-Identifier:` 行），详见文末「开源协议」（2026-09-12 由 MIT 变更）。
 
-## v3.5.0-beta 更新摘要（2026-10-31）
+> **最新预发行（2027-01-01）**：[`v3.5.2-beta`](https://github.com/zccored/ImageSearchTool/releases/tag/v3.5.2-beta)
+> （分支 `bugfix/v3.5.2-beta-zccored-2027.01.01`）。
+> 这是 **bugfix / 稳定性预发行**，不是已验证的性能优化版；当前 Release 已包含 Web 前端产物和原生 PNG 模块。
+> GitHub 默认分支 `main` 仍保留稳定基线源码；v3.5.2 的修复和分盘功能以该预发行分支/Release 为准。
+>
+> **本机实测（2027-01-01，v3.5.2-beta 干净基线）**：`F:\视频` 扫描 **40,147** 张，去重入库 **37,952** 张；
+> 完整构建 **370.05 s / 104.3 张/秒**；进程 CPU 均值 13.41 核，系统 CPU 均值 84.36%；
+> GPU 均值 27.42%（峰值 96.0%）；RSS 峰值 8,444.4 MB。B0-torch 基线未修改 `hybrid_search/`；
+> C 层开环剖析与 EXP-S0A 见下方「本机基准与 C 层开环剖析」。
 
-> 分支：`perf/v3.5.0-beta-zccored-2026.10.31` · 完整数据见 [`docs/paper/dual_path_10k.md`](docs/paper/dual_path_10k.md)
+## 最近主要更新（2026-12-18 — 2027-01-01）
+
+- **分盘插件**：多热图源、唯一热分盘、主盘总索引、全量/增量同步、索引锁定/解锁、
+  MD5/大小校验、删除原图前置保护、复制阶段进度日志与完整 CLI（`disk-split` /
+  `add --use-hot-sources` / `stats --json`）。
+- **v3.5.1-beta**：断点特征检查点、u16 预处理缓存、缓存/检查点签名与校验链路。
+- **v3.5.2-beta**：P0-1～P0-6 正确性修复、`stream_decode` 字节预算/在途上限与及时释放、
+  跨 CUDA/CPU/OpenVINO 归一化统一、严格检查点/缓存签名、多进程瓦片槽位与故障重试、
+  PNG 解压预期值保护、`db_root` 修复、CLI 默认值修复。
+- **格式与界面**：BMP 文件头快速探测 + OpenCV 快速/域缩放解码；GUI 左侧参数页纵向滚动；
+  OpenVINO iGPU 后端与 `auto` 选择；CLI 分盘/多热图源/JSON 输出补齐。
+- **发布与打包**：v3.5.2-beta 由 GitHub Actions 自动构建；CI 现场构建 `frontend/dist` 与
+  `_pngfast.cp312-win_amd64.pyd`，打包后强制自检，缺失任一项即失败。
+- **本机基准与剖析（2027-01-01）**：B0-torch 干净生产基线 370.05 s；C 层开环
+  B0-trace（未提交插桩）385.19 s、索引逐项一致；EXP-S0A 封项：随包 libdeflate 已是本机
+  最快的无损 zlib 实现（1,692.3 MB/s），没有替换方案。
+- **明确未包含**：无序解码、GPU 预处理流、PNG RGB/SIMD 旁路、异步检查点、同大小预去重、
+  `Config.prep` 默认改为 `torch` 等纯性能实验均未进入本版；本版不宣称整体建库提速。
+
+## 历史版本：v3.5.0-beta 更新摘要（2026-10-31）
+
+> 历史分支：`perf/v3.5.0-beta-zccored-2026.10.31` · v3.5.0 的旧性能数据仅作历史记录，当前版本口径见 README 开头。
 
 - **CPU/GPU 双路同源**：新增 `hybrid_search/prep_torch.py`，CPU 与 GPU 共用同一套
   `Resize(256, bilinear, antialias) + CenterCrop(224)` torch 算子；两路特征余弦 **0.9999997**。
@@ -31,7 +60,7 @@
 ## v3.5.2-beta 更新摘要（2027-01-01）
 
 > 分支：`bugfix/v3.5.2-beta-zccored-2027.01.01` · 本次改动为 bugfix / 稳定性预发行，不是已验证的性能优化版。
-> 完整说明见 [`.github/release-notes.md`](.github/release-notes.md)。
+> 完整说明见 [v3.5.2-beta Release](https://github.com/zccored/ImageSearchTool/releases/tag/v3.5.2-beta)。
 
 - **P0 正确性**：混合批次检查点、`extract_batch` 归一化、跨 CUDA/CPU/OpenVINO 归一化、
   多进程瓦片 `min_side` 槽位、瓦片前向故障重试、PNG 解压预期值上限保护均修复。
@@ -62,12 +91,13 @@ image-search/
 │  ├─ coarse.py             二值指纹 + Hu 矩 + 融合
 │  ├─ tile_index.py         瓦片索引（切块/检索/混合合并）
 │  ├─ whiten.py             精排白化侧车（fit/apply/load/remove）
+│  ├─ disk_split.py         分盘复制/多热图源/热分盘同步/校验与锁定
 │  ├─ store.py              索引文件与 meta 读写（npz / 侧车 .npy）
 │  ├─ config.py             全部可调参数
 │  ├─ cli.py                CLI 子命令
 │  └─ io_utils.py           读盘/解码/PNG 旁路/日志
 ├─ frontend/                Web 前端（Vue）
-├─ docs/                    文档与论文（paper/ 含实验与成稿）
+├─ docs/                    文档与历史实验资料（docs/cli.md 为 CLI 完整参考）
 ├─ devtools/                验证脚本（hybrid merge / parameters）
 ├─ branch/                  分支与交接文档
 └─ perf_reports/            性能图 JSON/HTML（本地产物，不入库）
@@ -110,30 +140,30 @@ image-search/
 
 ### 一、用打包版（最省事，目标机不需要 Python）
 
-> 📦 **v3.5.0-beta 起提供源码归档**：`ImageSearchTool-v3.5.0-beta-src.zip` / `.tar.gz`
-> 由 `git archive` 从 `perf/v3.5.0-beta-zccored-2026.10.31` 生成（只含已跟踪文件，
-> 不含测试索引、`backups/`、`perf_reports/`），校验和见 Release 附件的 `SHA256SUMS.txt`。
-> 打包版 exe 说明仍可沿用下方 v3.3.1-beta 的步骤。
+> 📦 **最新预发行**：`v3.5.2-beta`（2027-01-01）。
+> Release 附件：`ImageSearchTool-v3.5.2-beta-win64-cuda.zip.001` / `.002` + `SHA256SUMS.txt`；
+> 由 GitHub Actions 从 tag 构建，CI 现编 `frontend/dist` 和 `_pngfast` 原生模块，打包后自检。
+> GitHub 同时提供该 tag 的自动源码 zip/tar.gz。
 
 **先下载**：到 [Releases](https://github.com/zccored/ImageSearchTool/releases) 页下最新的打包版
-（当前是 `ImageSearchTool-v3.3.1-beta-win64-cuda.zip.001` / `.002`）。GitHub 单个附件上限 2 GiB，
+（当前是 `ImageSearchTool-v3.5.2-beta-win64-cuda.zip.001` / `.002`）。GitHub 单个附件上限 2 GiB，
 所以一个包拆成两卷；两卷放到**同一目录**后，用 `cmd` 合并、再解压：
 
 ```bat
-copy /b ImageSearchTool-v3.3.1-beta-win64-cuda.zip.001 + ImageSearchTool-v3.3.1-beta-win64-cuda.zip.002 ImageSearchTool-v3.3.1-beta-win64-cuda.zip
+copy /b ImageSearchTool-v3.5.2-beta-win64-cuda.zip.001 + ImageSearchTool-v3.5.2-beta-win64-cuda.zip.002 ImageSearchTool-v3.5.2-beta-win64-cuda.zip
 ```
 
-> 两卷合计 **2,446.0 MiB**（`.001` 1900.0 MiB + `.002` 546.0 MiB）。
+> 两卷合计 **2,477.1 MiB**（`.001` 1900.0 MiB + `.002` 577.1 MiB）。
 > **各卷的 SHA256 见 Release 附件的 `SHA256SUMS.txt`**，合并/解压前可自行核对。
 > 解压得到 `ImageSearch/`。
 
 > 📦 **从 v3.3.1-beta 起，打包由 GitHub Actions 自动完成**
 > （`.github/workflows/build-release-win64-cuda.yml`）：推一个 tag 就在 runner 上
-> 装 CUDA torch、现下 resnet18 权重、`pyinstaller` 出三个 exe、切卷上传 ——
-> **本机不需要下 2.5 GB 的 torch、也不需要上传 2.4 GB**。
+> 装 CUDA torch、现下 resnet18 权重、构建 Web 前端与原生 PNG 模块、`pyinstaller` 出三个 exe、
+> 打包后自检、切卷上传 —— **本机不需要下 2.5 GB 的 torch、也不需要上传 2.4 GB**。
 
-> 🖥️ **一个包，自己选「满血 CUDA」还是「纯 CPU」**：包里带的是 CUDA 版 torch（包体 4.15 GB
-> 几乎全是它），目标机**没有 NVIDIA 显卡/驱动时会自动回退 CPU** 照常运行，只是精排慢一些。
+> 🖥️ **一个包，自己选「满血 CUDA」还是「纯 CPU」**：包里带的是 CUDA 版 torch（v3.5.2 压缩分卷合计
+> 约 2.48 GB），目标机**没有 NVIDIA 显卡/驱动时会自动回退 CPU** 照常运行，只是精排慢一些。
 > 想手动固定：桌面版与 Web 版都在「**建库参数**」页的「**ResNet 精排**」组里，把
 > **`设备`** 设为 **`auto` / `cuda` / `cpu`**（`auto` = 有显卡用显卡、没有就用 CPU）；
 > CLI 用 `--device auto|cuda|cpu` —— **换模式不用换包**。
@@ -146,15 +176,19 @@ copy /b ImageSearchTool-v3.3.1-beta-win64-cuda.zip.001 + ImageSearchTool-v3.3.1-
 
 > 界面只起一个**只读**本地服务、**只监听 `127.0.0.1`**，不对外网开放。
 
-### 二、首次建库要多久（约 3.8 万张真实图，本机实测 2026-09-28）
+### 二、首次建库要多久（本机实测，2027-01-01）
 
-| 场景 | 耗时 | 说明 |
+| 场景 | 实测 | 说明 |
 | :--- | ---: | :--- |
-| 首次**整图**建库（冷缓存） | **571 s ≈ 9.5 分钟** | 含顺带写入 2.6 GB 预处理缓存，下次重建直接受益 |
-| 重复**整图**建库（热缓存） | **52.6 s ≈ 0.9 分钟（10.9×）** | 命中缓存后跳过读盘与解码 |
-| 首次**瓦片**（局部）索引 | 见下「性能速览」 | 要 512px 瓦片，需再完整解码一遍，无法复用 224 缓存 |
+| **B0-torch 干净生产基线**（`F:\视频`） | **370.05 s / 104.3 张/秒** | 扫描 40,147 张，去重入库 37,952 张；`--prep torch --prep-batch 8 --png-decoder libdeflate --no-prep-cache --force --no-progress`；未修改 `hybrid_search/` |
+| B0-torch 资源 | CPU 均值 84.36%（13.41 核）；GPU 均值 27.42%，峰值 96.0%；RSS 峰值 8,444.4 MB | 0.5 s 采样；16GB / RTX 4060 Laptop（8,188 MiB）；电源 AC 100% + 高性能方案 |
+| C 层开环剖析 B0-trace | 385.19 s（相对 B0-torch +4.09%） | 插桩版本，未提交、未进入 Release；索引逐项与 B0-torch 对齐 |
+| EXP-S0A PNG inflate 天花板 | 随包 libdeflate **1,692.3 MB/s / 1.517 cycles/B** | N=200 真图 IDAT，全部候选无损检测 0/200 位差；无更优替代，已封项 |
 
-- 建库期间 CPU 会吃满；**GPU 利用率不高属正常**——瓶颈在 CPU 解码，不在显卡。
+- 以上均为**本机**实测，`F:\视频` 只读参与测试，未改动；不是通用硬件基准。
+- B0-torch 是干净 v3.5.2-beta 生产基线；B0-trace 的 C 层计时器和 EXP-S0A 诊断代码是
+  **未提交的实验改动**，不影响正式 Release 的默认路径（`IMAGE_SEARCH_C_PROF=0`）。
+- 建库期间 CPU 会吃满；**GPU 利用率不高属正常**——瓶颈通常在 CPU 解码，不在显卡。
 
 ### 三、从源码跑
 
@@ -181,11 +215,14 @@ python gui_web.py        :: Web 版界面（另需系统 WebView2 运行时）
 
 ### 四、三条硬性提醒
 
-1. **索引里存的是绝对路径**：换机器、移动图库后需重新 `build`，不能直接把索引目录搬过去用；
-2. **关键参数必须与建库时一致**（指纹边长 / 模糊核 / Hu·指纹开关 / 白多取反），
-   改了会被「参数与索引不一致」拒绝打开、需重建；`coarse_k` / `top_k` / 权重可随时调；
-3. **工具只读你的图库**：索引写在独立目录（默认 `<图库根>\.gallery_index\`），
-   删掉索引即回到未建库状态，不会改动图库里的任何原图。
+1. **索引里存的是绝对路径**：移动原图目录后需要重新 `build` 或同步路径；
+   索引文件本身可以复制到其他盘/前缀使用，只要其中的图片路径仍然有效；
+2. **关键参数必须与建库时一致**（指纹边长 / 模糊核 / Hu·指纹开关 / 白多取反 /
+   归一化契约等），改了会被「参数与索引不一致」拒绝打开、需重建；
+   `coarse_k` / `top_k` / 权重可随时调；
+3. **默认只读图库**：索引写在独立目录（默认 `<图库根>\.gallery_index\`），
+   删掉索引即回到未建库状态。只有显式启用 `disk-split` 且通过 MD5/大小/全目标校验时，
+   才会按配置复制或删除源图。
 
 
 ## 文档快速查阅
@@ -193,108 +230,109 @@ python gui_web.py        :: Web 版界面（另需系统 WebView2 运行时）
 >
 
 <details>
-  <summary>性能速览（本机实测）</summary>
+  <summary>本机基准与 C 层开环剖析（2027-01-01，[实测]）</summary>
 
-> 测试机：14 核 20 线程 / 16GB 内存 / RTX 4060 Laptop / TiPlus7100 SSD。
-> 真实图库 `<图库根目录>`：**约 4 万 个图片文件 → 整图索引 约 3.8 万 张 + 瓦片索引 约 44.4 万 块**
-> （同内容多副本按 MD5 去重，故入库数少于文件数），索引为侧车 `.npy` 格式。
+### 环境与口径
 
-| 场景 | 实测结果 |
-| :--- | :--- |
-| **整图全量建库（37,683 张 · 冷缓存首次）** | **571 s → 66.0 张/秒**（单遍解码出粗筛+ResNet；含顺带写 2.6 GB 预处理缓存）🆕 2026-09-28 |
-| **整图全量建库（同批 · 热缓存重建）** | **52.6 s → 716 张/秒**（安静机器实测；同一操作另一次测得 74.3 s。命中 3.8 万条缓存、日志记明省约 3,049 核秒 CPU）🆕 2026-09-28 |
-| **瓦片全量建库（39,854 张 → 444,254 块）** | **1023.9 s → 434 块/秒**（安静机器实测，与 2026-09-26 基线 1033.6 s 基本持平）🆕 2026-09-28 |
-| 整图索引加载（约 3.8 万 张） | **0.09 s** |
-| 整图检索（库 约 3.8 万 张，热态） | **125 ms / 次**（中位数；首查含模型加载 2.8 s） |
-| 瓦片索引加载（约 44.4 万 块） | **0.71 s** |
-| 局部（瓦片）检索（455,175 块，2026-10-03 召回修复） | 全覆盖评分：进程首查约 **4.10 s**，常驻热查约 **0.80 s**；旧 LSH 会漏图，历史延迟不可作为等正确性对照，见 `docs/perf-plan.md` 第 20 节 |
-| 局部命中精度（靶子＝整图横切 24%） | Top1 命中原图，**余弦 0.9987**，命中框 (1045,384)-(1557,896) |
-| 重复图查验（42,414 张，阈值 2%） | **89 s** → 6,899 组 / 23,906 张 / 可释放 **72.9 GB** |
-| 审查窗口（2.4 万行） | 构建 **0.5 s**；冷启动首屏 **0.7 s**；二次打开 **<0.1 s**；内存 **~110 MB** |
-| 大图对比（24 MP） | 缩放 **~21 ms / 次**；停手精排 **~8 ms / 次** |
-| 融合建库吞吐（真实 24MP 图，GPU） | **348 张/秒**（首建，单遍解码出粗筛+ResNet） |
-| 重复建库（预处理缓存命中） | **860 张/秒**，CPU 380→5 ms/张（1500 张实测，索引逐位一致） |
-| 索引常驻内存 | 444k 瓦片库 **+76 MB**（旧 npz 格式为 +1.18 GB） |
+- 机器：15.73 GiB 内存（可用 8.88 GiB）/ RTX 4060 Laptop 8,188 MiB（驱动 610.88）；
+  AC 供电 100% + 高性能电源方案；磁盘剩余 C: 158.38 / D: 245.39 / F: 51.70 GiB。
+- 版本：Python 3.12.0 / torch 2.4.0+cu124 / OpenCV 4.11.0（libjpeg-turbo 3.0.3-70、libpng 1.6.43、AVX2）/
+  imagecodecs 2026.8.16（zlib 1.3.2、zlib_ng 2.3.3、libdeflate 1.25、isa-l 2.32.1）。
+- 随包 `libdeflate.dll`：127,843 B；MinGW GCC 13.1.0；SHA256
+  `f727c6507b974461650b73fc215f37282e5df9ad24995642a553c9c5c7e7aef9`。
+- 后台残留：`msedge.exe`/`cloudmusic.exe` 为 0；NVIDIA Overlay 仍有 5 个进程运行（未擅自结束）。
+- 测试代码：B0-torch 为 `d6e8fac`（tag `v3.5.2-beta`）干净生产树；B0-trace 使用未提交的
+  C 层开环插桩，仅供分析，不是生产版本。所有 P50/P90/Max 均按 0.5 s 遥测或 C 层采样口径注明。
 
-> 两次全量建库的完整时间轴见下节「性能图」；瓦片建库的耗时大头是**每张图必须完整
-> 解码一次**（要 512px 瓦片，无法复用 224 预处理缓存）——按 346 ms CPU/张 拆分，
-> 解码约 150~250 ms、13 块 ×（指纹/PIL 预处理 ~5 ms + 逐块 MD5 ~4.6 ms）。
-> 已知的命中框坐标系偏差见「已知问题」。
+### B0-torch 干净生产基线（未修改 hybrid_search）
 
-> ⚠️ **表中的数字来自不同轮次，口径不完全可比**（🆕 标记的是 2026-09-28 复测）：
-> * 09-28 两次全量建库走 **CLI**（扫描 39,854 个文件），09-26 的整图 483.8 s / 瓦片 1033.6 s
->   走 `devtools/ab_build_bench.py` 基准台（只喂 37,683 条索引路径、`prep_cache` 关闭、npz 容器）。
->   文件数多 5.8%、加上首次建库要顺带写 2.6 GB 预处理缓存，是 09-28 冷缓存整图偏慢的主因。
-> * **瓦片那次曾测得 1188.5 s，后来确认是背景负载（浏览器 + 会话进程）抬高的，不是性能回归** ——
->   关掉背景负载后在安静机器上重测为 **1023.9 s**，与 09-26 基线 1033.6 s 基本持平。
->   同一现象也解释了热缓存整图的两次差异（74.3 s → 52.6 s）。**结论：本机口径下无回归。**
-> * 「融合建库 348 张/秒」「粗筛 1,082 张/秒」「ResNet 87 张/秒」等行取自
->   **24MP 级 / 合成小图**样本，与真实 4MB 照片不可直接比较；真实图库口径见「六、硬件利用与基准」。
+`python -E main.py build "F:\视频" --prefix "...\b0_torch\gallery" --prep torch --prep-batch 8 --png-decoder libdeflate --no-prep-cache --force --no-progress`
 
-复现命令：`python devtools/bench_real_index.py`、`python main.py bench <目录> --limit 400`、
-`python devtools/dedup_scan_real.py <图库根目录>`、`python devtools/verify_thumb_perf.py`、
-`python devtools/verify_tile_index.py "<图库根目录>\.gallery_index\gallery_tiles" --root <图库根目录>`。
+| 指标 | 实测 |
+| :--- | ---: |
+| 扫描 / 入库 | 40,147 / **37,952** |
+| 退出码 | 0 |
+| wall / 内部日志耗时 | **370.05 s / 368.7 s** |
+| 吞吐 | **104.3 张/s** |
+| 进程 CPU | 4,963.12 s（均值 13.41 核） |
+| 系统 CPU | 均值 84.36% / P50 92.1% / P90 99.2% / max 100.0% |
+| 进程 RSS | 均值 2,394.19 MB / P50 2,314.8 / P90 2,933.2 / 峰值 8,444.4 MB |
+| VMS 峰值 | 11,348.6 MB |
+| 线程数 | 均值 45.91 / max 50 |
+| 系统可用内存最低 | 1.47 GiB |
+| GPU 利用率 | 均值 27.42% / P50 25.5% / P90 54.9% / max 96.0% |
+| 显存峰值 / GPU 温度 / 功耗 | 2,308 MB / 54–78°C / 均值 27.34 W，max 65.83 W |
 
+### C 层开环剖析 B0-trace（插桩，未提交）
 
-## 性能图：本机实测报告（整页渲染 + 原始 HTML/JSON）
+- 实现：`png_filter_simd.c/.h` 使用 Win32 QPC + 原子累加实现 25 桶无锁计时器；
+  `png_fast.py` 直绑随包 `libdeflate.dll`；默认开关 `IMAGE_SEARCH_C_PROF=0`。
+- N=300 小样本门禁：逐位一致 300/300（`rgb_sha_diff=0`、`fp_diff=0`、`hu_max_diff=0.0`、
+  端到端 `fine_cos_min=0.99999970`）；OFF/ON 三组中位 6.233 s / 6.243 s（+0.16%）。
+- 全库：扫描 / 入库 40,147 / 37,952；wall 385.19 s（内部 383.633 s），相对 B0-torch
+  +15.14 s（+4.09%，含插桩同步、逐行 QPC 和 GPU 初始温度差异）；索引 `paths_eq=True`、
+  `md5s_eq=True`、`fp_bit_diff=0`、`hu_max_abs_diff=0.0`、`fine_cos_min=0.99999964`。
+- 全库资源：CPU 13.47 核；RSS 峰值 8,644.2 MB；GPU 均值 25.19%；温度 63–82°C。
 
-下面几份都是**真实任务导出**的报告（GUI 勾选「索引阶段导出性能图」，或
-`perfscope.py` / `devtools/` 脚本生成）。图是报告的整页截图（Chrome 无头渲染，
-按 GitHub 正文宽度 1012px 出图，1:1 显示）；点链接可看原始 HTML 与逐 0.4s 采样 JSON。
-GitHub 不执行 HTML，**想在线看可交互渲染版**用 raw.githack 链接。
+| Worker 阶段 | calls | total s | 占 Worker% | mean ms |
+| :--- | ---: | ---: | ---: | ---: |
+| JPEG_DECODE | 23,595 | 2,047.426 | 29.93% | 86.774 |
+| FILE_READ | 40,147 | 855.578 | 12.51% | 21.311 |
+| PRE_DOWNSCALE（>8MP） | 5,022 | 709.460 | 10.37% | 141.270 |
+| PNG_INFLATE（纯 C） | 12,768 | 579.438 | 8.47% | 45.382 |
+| COARSE_OTSU_HU_FP | 76,804 | 459.536 | 6.72% | 5.983 |
+| PNG_CV2_FALLBACK | 2,044 | 404.274 | 5.91% | 197.786 |
+| UNFILTER_PAETH（纯 C，仅 2,349 张） | 2,349 | 387.718 | 5.67% | 165.057 |
+| MD5 | 40,147 | 346.146 | 5.06% | 8.622 |
+| **WORKER_TOTAL** | **40,147** | **6,841.447** | **100.00%** | **170.410** |
 
-### ① 瓦片索引全量建库 · 约 44.4 万 块（2026-09-12）
+- 路由对账：40,147 = 12,767 PNG 纯旁路 + 1,868 skip_ctype2 + 175 cv2 fallback +
+  23,592 JPEG_CV2 + 1,737 去重预筛 + 8 解码失败；`png_fast` 记录
+  `fallback_inflate_rc11=1`、`fallback_ctype4=151`、`fallback_ctype0=18`、
+  `fallback_ctype3=4`、`fallback_depth16=2`。
+- 与旧估算的纠正：撤回“2~8MP GaussianBlur 约 1,179 核秒”的旧估算；全库
+  `COARSE_GAUSSIAN_BLUR` 实测 184.988 s（2.70%），非解码前排为 PRE_DOWNSCALE 709.460 s
+  （10.37%）和 COARSE_OTSU_HU_FP 459.536 s（6.72%）。
+- 当前版本（未插桩）仍使用 libdeflate 默认路径；B0-trace 数据只用于确定下一步优化对象。
 
+### EXP-S0A：PNG inflate 单核可行性与天花板（N=200）
 
-- [原始 HTML](docs/perf/tiles_full_build_20260912.html) ·
-  [原始采样 JSON](docs/perf/tiles_full_build_20260912.json) ·
-  [在线渲染版](https://raw.githack.com/zccored/ImageSearchTool/main/docs/perf/tiles_full_build_20260912.html)
-- 场景：`<图库根目录>` 约 4 万 张 → 约 44.4 万 块；提取阶段 1839.7 s + 写盘 1.2 s（共 1843.5 s）。
-- 读数：CPU 均值 **7.5 核**（P90 10.3）、GPU 均值 **26%**（≥75% 的采样仅 1%）、
-  读盘均值 **74 MB/s**（NVMe 远远未饱和）、RSS 峰值 4.4 GB/16 GB。
-- 结论：**CPU 供给受限（解码占大头），不是 IO/GPU 瓶颈**；逐 10% 分段时间
-  17.5→28.2 张/秒，**无长尾衰减**，<3 核的"空窗"采样仅 0.2%。
+输入 160 RGBA + 40 RGB，685.33 MiB → 4,035.73 MiB；绑核 CPU 0，2 轮预热 + 7 轮正式计时；
+全部 11 项 0/200 位差。
 
-### ② 整图索引全量建库 · 约 3.8 万 张（2026-09-12）
+| 候选 | 中位 s | 输出 MB/s | cycles/B | vs C0_c |
+| :--- | ---: | ---: | ---: | ---: |
+| C0_libdeflate_zlib（随包 DLL，纯 C） | 2.3847 | 1,692.3 | 1.517 | +0.00% |
+| C0_raw_no_adler32_diag（仅诊断上限） | 2.2040 | 1,831.1 | 1.427 | +8.20% |
+| C0_py_ctypes_zlib | 2.4641 | 1,637.8 | — | −3.22% |
+| C4_imagecodecs_libdeflate_1_25 | 2.6160 | 1,542.7 | — | −8.84% |
+| C5_imagecodecs_isal_zlib | 2.7087 | 1,489.9 | — | −11.96% |
+| C4_raw_libdeflate_1_25_diag（仅诊断） | 2.5785 | 1,565.1 | — | −7.52% |
+| C5_raw_isal_diag（仅诊断） | 2.6238 | 1,538.1 | — | −9.11% |
+| C3_imagecodecs_zlibng_2_3_3 | 3.3268 | 1,213.1 | — | −28.32% |
+| C2_imagecodecs_zlib_1_3_2 | 7.1680 | 563.0 | — | −66.73% |
+| C1_mingw_libz | 7.5247 | 536.3 | 4.798 | −68.31% |
+| C1_mingw_libz_reuse（inflateReset） | 7.5138 | 537.1 | 4.800 | −68.26% |
 
+- 判定：随包 libdeflate 是全部候选中最快的无损 zlib 解码器（1,692.3 MB/s）；
+  AVX2 Adler-32 仅占约 7.58%；所有无损替代方案提升均为负（−5.81% ~ −68.31%）。
+  **EXP-S0A 正式封项，保留 libdeflate.dll 不变。**
+- 全库 B0-trace 中 PNG_INFLATE 并发均值 539.6 MiB/s，相比单核 1,692.3 MiB/s 降约 3.1×；
+  全库 20 线程瓶颈更可能来自内存带宽/共享资源竞争及 JPEG_DECODE、FILE_READ、
+  PRE_DOWNSCALE 等大头（[推测]），不是单核 inflate 算法。
 
-- [原始 HTML](docs/perf/full_build_20260912.html) ·
-  [原始采样 JSON](docs/perf/full_build_20260912.json) ·
-  [在线渲染版](https://raw.githack.com/zccored/ImageSearchTool/main/docs/perf/full_build_20260912.html)
-- 场景：单遍解码同时产出粗筛指纹与 ResNet 输入；**543.2 s → 69.4 张/秒**。
+### 回归与未运行项
 
-### ③ 瓦片建库基准（无界面 · 优化前后对照，2026-09-09）
-
-
-- [原始 HTML](docs/perf/tiles_benchmark_20260909.html) ·
-  [在线渲染版](https://raw.githack.com/zccored/ImageSearchTool/main/docs/perf/tiles_benchmark_20260909.html)
-- 场景：1,500 张 / 12,704 块的实验样本，两级任务池改造后 **86 → 385 块/秒**。
-- 这份报告章节最全：逐文件解码窗、逐批前向"锯齿/空窗"诊断、解码器对照。
-
-  
-### 预处理缓存
-**先看实测**：融合建库 400 ~1500 张真实图，**CPU 侧 100~380 ms/张，而 GPU 前向只要
-0.41 ms/张**——GPU 利用率仅 8~ 19%、空窗 70%+ 的根因是 **CPU 供给不足**（解码占大头：
-PNG 无法域缩放、大 JPEG 熵解码占主导），**不是显存或 IO 调度问题**（因此三级缓存里
-“显存 L1 预取”帮不上忙）。
-
-真正有效的是缓存**预处理结果**，让重复建库完全跳过读盘与解码：
-
-| 缓存内容（键＝绝对路径 + 文件大小 + mtime） | 说明 |
-| :--- | :--- |
-| ResNet 输入（PIL 处理后的 224×224 裁剪） | **PNG 无损 ≈70 KB**，命中后解码+归一化 ≈1.5 ms |
-| 粗筛特征：打包指纹 512 B + Hu 7×f32 | 直接复用，无漂移 |
-| 内容 MD5 + 预处理签名（模型/尺寸） | 签名不符视为未命中，换模型不会读到旧产物 |
-
-实测（`python devtools/verify_prep_cache.py 1500`，1500 张真实图）：
-
-| | 冷建库（空缓存） | 热建库（命中缓存） |
-| :--- | ---: | ---: |
-| 耗时 | 44.4 s | **1.7 s（25.6×）** |
-| 吞吐 | 34 张/秒 | **860 张/秒** |
-| CPU | 566 s（12.7 核，380 ms/张） | **7.3 s（4.2 核，5 ms/张，省 99%）** |
-| GPU 利用率 | 7.9% | 26.3% |
-| **索引一致性** | — | **Hu / 指纹 / 精排特征逐位一致**（余弦偏差 2.4e-07） |
+- `prof_is_enabled_default == False`、`compileall -q hybrid_search devtools main.py`、
+  `verify_p0_rework.py`（7/7）、`verify_cli_defaults.py`（14/14，0 漂移）、
+  `verify_phase_events.py`、`verify_web_gui.py --no-window`、
+  `verify_png_fast.py 500 20 150`（150/150 位差 0，旁路 125 张，7.31 s vs cv2 10.48 s = 1.43×）
+  均 rc=0。
+- 历史遗留未重跑：`verify_tile_flush_clock`、`verify_store` 第 8 步、`verify_service`、
+  `verify_fused_rollback`，以及交互 GUI / 外部参数 / 长跑召回脚本。
+- B0-trace 的插桩代码（`coarse.py`、`engine.py`、`fine.py`、`io_utils.py`、
+  `png_fast.py`、原生 C/.pyd）**未 commit、未进入 Release**；正式 v3.5.2-beta 仍是
+  B0-torch 的干净代码路径。
 
 </details>
 
@@ -480,8 +518,8 @@ GUI 里等价操作为工具栏 **④ 子图索引(512 切块·建/增量)**，�
 
 速度来自复用索引：已入库图片的 MD5/指纹/特征直接从索引读（不重新解码），
 只有未入库文件才读盘解码；条带（band）阻塞 + 汉明复核把比对从 O(N²) 降到
-近线性。实测 <图库根目录>（42,414 张，2% 阈值）：**89s 出结果，6,899 组 / 23,906 张 /
-可释放 72.9GB**，峰值内存 115MB。命令行只读版：
+近线性。历史 v3.5.0 实测（42,414 张，2% 阈值）：89s 出结果，6,899 组 / 23,906 张 /
+可释放 72.9GB，峰值内存 115MB；当前版本未重复该口径。命令行只读版：
 `python devtools/dedup_scan_real.py <图库根目录>`。
 
 审查窗口（每组第一张为默认“保留候选”：像素最多 → 体积最大 → 最新）：
@@ -531,15 +569,21 @@ GUI 里等价操作为工具栏 **④ 子图索引(512 切块·建/增量)**，�
 > 缩略图只解码当前可见行（实测 2.4 万行窗口 2.8s 打开、内存 115MB）。
 >
 ### 预处理缓存（L2 内存 + L3 磁盘）：解决“CPU 喂不饱 GPU”
->相关性能数据在**性能速览**里可查，这边展示CLI相关性能开关
+>相关实测数据见上面「本机实测」与「本机基准与 C 层开环剖析」；旧 v3.5.0 的 860 张/秒等数据不再作为当前版本承诺。
 >
 
 - 开关：`cfg.prep_cache=True`（默认）、CLI `--no-prep-cache`、GUI 建库参数页
-  「启用预处理缓存(重复建库更快/占磁盘)」；缓存位于 `<索引目录>/prep_cache/`，
-  约占 **70 KB/张**（3.7 万张 ≈ 2.5 GB），删掉该目录即清空。
+  「启用预处理缓存(重复建库更快/占磁盘)」。当前 `Config.prep="cpu"`（默认）、
+  `prep_cache_dtype="u16"`；CPU 路径使用 `<索引目录>/prep_cache/`（PNG 无损，
+  约 53 KB/张量输入），torch 路径使用 `prep_cache_torch_u16/` 等独立目录
+  （u16 约 301 KB/张，v3.5.1 数据；fp16 同体积，fp32 约 602 KB/张）。
+  缓存体积随预处理路径和 dtype 不同，删掉对应目录即清空。
 - 生效场景：**重建整图索引、改参数重算、build-fine、重复图查验**（后两者也走缓存）。
-  首次全量建库仍需完整解码（这是填充缓存的唯一代价，多约 12% CPU）。
+  首次全量建库仍需完整解码（这是填充缓存的唯一代价，并增加首次写入 IO/CPU）。
 - 瓦片索引另需一次整体解码（要 512px 瓦片，无法用 224 裁剪复用），暂未纳入缓存。
+- 缓存签名已加入归一化契约。v3.5.2 中 `TorchPrepCache` 为 **v3 签名**，
+  旧 v2 缓存自动 miss；`FeatureCheckpoint` 增加 `norm_contract` / `norm_on_gpu`
+  严格校验，旧检查点不会静默复用。
 - 复现脚本：`devtools/verify_prep_cache.py`、`probe_cpu_cost.py`（单张成本分布）、
   `probe_pipeline_split.py`（生产/消费端占比）、`probe_decode_threads.py`（线程扩展性）、
   `probe_cache_exact.py`（缓存格式选型）。
@@ -547,12 +591,11 @@ GUI 里等价操作为工具栏 **④ 子图索引(512 切块·建/增量)**，�
 ### 索引存储格式：~npz~ 与“侧车 .npy”
 
 - ~旧格式 `<前缀>.coarse.npz / <前缀>.fine.npz`：npz 成员**无法 mmap**，
-  打开时必须整体解压进内存（444k 瓦片库实测 **3.1 s / 常驻 +1.18 GB**）。~
+  打开时必须整体解压进内存（历史实测：444k 瓦片库 3.1 s / 常驻 +1.18 GB）。~
 - 新格式（侧车）：大数组拆成可 mmap 的 `.npy`
   （`paths/md5s/hu/fp/boxes/hu_stats/fine/fine_paths`），meta 里标记
-  `"storage": "sidecar"`。实测：**444,189 块瓦片库打开 0.71 s（4.4×）、常驻内存
-  +76 MB（省 1.1 GB）；约 3.8 万 张整图库打开 0.09 s**，检索结果完全一致；
-  读取异常或行数不符时自动回退旧 npz。
+  `"storage": "sidecar"`，按需 mmap；读取异常或行数不符时自动回退旧 npz。
+  旧版本 444,189 块瓦片库的 0.71 s / +76 MB 数据属于历史记录，不再作为当前版本基准。
 - 就地转换已有索引：
 
 ```bat
@@ -658,7 +701,7 @@ main.py 启动后会弹**启动确认框**（人工点击后才进主程序）�
   <summary>CLI命令行快速开始</summary>
 
 > 完整 CLI 参考（全部子命令、分盘/多热图源、JSON 协议、流水线示例）：
-> [docs/cli.md](docs/cli.md)
+> [docs/cli.md](https://github.com/zccored/ImageSearchTool/blob/bugfix/v3.5.2-beta-zccored-2027.01.01/docs/cli.md)（v3.5.2 分支）
 
 ## 一、快速开始（5k 张模拟测试）
 
@@ -724,7 +767,7 @@ python main.py build-fine --prefix E:\index\gallery
 
 | 参数 | 默认 | 说明 |
 | :--- | :--- | :--- |
-| `--prefix` | `./gallery` | 索引前缀，产出 `<前缀>.meta.json / .coarse.npz / .fine.npz` |
+| `--prefix` | `./gallery` | 索引前缀，产出 `<前缀>.meta.json` 与侧车 `<前缀>.paths.npy` 等（旧 npz 仍可读取） |
 | `--coarse-size` | `64` | 二值指纹边长（64=4096bit/张；尺寸需和建库一致） |
 | `--blur` | `5` | 二值化前高斯模糊核（奇数） |
 | `--no-hu / --no-fp` | 都开 | 关掉 Hu 矩 / 二值指纹这一路特征 |
@@ -774,8 +817,8 @@ python main.py build-fine --prefix E:\index\gallery
 - 终端里单行原地刷新（非 TTY 时每 20% 打一行）：
 
 ```text
-[阶段 1/1] 粗筛 + ResNet 融合提取（单遍解码，CPU/GPU 并行），共 4,940 张
-  3,706/4,940 张 (75.0%)  |  825 张/秒  |  预计剩余 1s
+[阶段 1/1] 粗筛 + ResNet 融合提取（单遍解码，CPU/GPU 并行），共 <N> 张
+  <已处理>/<N> 张 (xx.x%)  |  <吞吐> 张/秒  |  预计剩余 <ETA>
 ```
 
 - 不需要进度输出可加 `--no-progress`。
@@ -791,12 +834,12 @@ python main.py build-fine --prefix E:\index\gallery
   RGB 一遍 = 双倍 IO 与解码）；解码线程里顺带算完 OTSU/Hu/指纹，
   主线程按批把张量送 GPU——**不再有“粗筛阶段 GPU 空转”**；
 - **解码器域缩放（JPEG 大图关键）**：真实照片（12MP+）JPEG 解码不再全尺寸
-  解出，解码器直接输出 ~2048 最长边（采样域 1/2/1/4/1/8 缩放）——
-  12MP JPEG 单张 52ms → 31ms，大图库建库再快 ~2.3×；
-- **PNG 走 libpng（cv2 全尺寸）**：PNG 的域缩放不省时（必须先解完整条
-  IDAT 流），真正收益来自解码器实现：OpenCV 捆绑 libpng 比 Pillow 快 ~1.3×，
-  且与 Pillow 逐像素一致（实测指纹汉明差 0%、ResNet 余弦 1.0000）；
-  代价是个别坏 iCCP 文件的零星 stderr 警告（可用 `--png-decoder pillow` 切回）；
+  解出，解码器直接输出 ~2048 最长边（采样域 1/2/1/4/1/8 缩放），降低大图
+  解码成本；具体耗时随图库和硬件变化，旧版 52ms → 31ms 数据仅作历史参考；
+- **PNG 解码**：当前 `Config.png_decoder` 默认 **`libdeflate`**（自建 inflate +
+  原生反滤波；`cv2` / `imagecodecs` / `pillow` 作为可选备选）；坏文件有
+  `png_fast` 预期值上限保护和自动回退。旧版以 cv2/libpng 为主时的解码对比数据
+  属于历史记录（v3.5.0 等），不作为当前版本默认口径；
 - **解码线程供给**：GPU 场景自动放宽到 ≤20 线程（解码/熵解码每张单核，
   20 核机器全核供给）；CPU-only 场景自动 8 线程（与前向平衡）；
 - **cudnn.benchmark**：GPU 场景自动开启，固定输入尺寸下挑选最快卷积内核；
@@ -810,27 +853,11 @@ python main.py build-fine --prefix E:\index\gallery
 python main.py bench D:\我的图库\壁纸 --limit 500 --fine-sample 64
 ```
 
-本机实测示例（20 核 CPU + RTX 4060 Laptop，torch 2.4.0+cu124）：
-
-| 项 | 结果 |
-| :--- | :--- |
-| **融合建库吞吐（真实图 1,988 张，24MP 级，单遍解码）** | **5.7 s → 348 张/秒**（粗筛+ResNet18 一起出） |
-| **粗筛索引吞吐（真实图 400 张）** | **0.37 s → 1,082 张/秒**（含 MD5+解码+二值化） |
-| **ResNet18 精排吞吐（GPU，真实图含解码）** | **87 张/秒**（512 维；小图/已解码场景可达 ~270 张/秒） |
-| **检索延迟（库 400 张，coarse_k=300）** | **17.5 ms / 次** |
-| PNG 解码（Pillow → OpenCV/libpng 全尺寸） | 单张中位 **1.29×**；热态融合链 **1.7×** |
-| 12MP JPEG 解码 | 52.4 ms → **31.1 ms/张**（域缩放 1/2） |
-
-**2026-09-28 真实图库口径复测**（`python -E main.py bench <图库根> --limit 500 --fine-sample 64`，
-样本＝真实图库前 500 张，含 4MB 级 PNG/JPEG；上面的 24MP/合成小图口径不可与之直接比较）：
-
-| 项 | 结果 |
-| :--- | ---: |
-| 粗筛索引吞吐（真实图 495 张） | **3.40 s → 145.4 张/秒**（含 MD5 + 解码 + 二值化） |
-| 检索延迟（库 495 张，coarse_k=300） | **18.0 ms / 次** |
-| ResNet18 精排吞吐（GPU，真实图含解码） | **1.53 s / 64 张 → 41.9 张/秒**（512 维） |
-
-> 融合后 200 万张 GPU 全库索引约 1.5~2 小时（按 348 张/秒折算，旧两阶段结构翻倍不止）。
+> 当前 v3.5.2-beta **没有同条件全库 A/B 提速结论**；上面的 348 张/秒、1,082 张/秒、
+> 87 张/秒以及 2026-09-28 的 145.4 张/秒等数字属于旧 v3.5.0/旧硬件口径，
+> 已从当前性能承诺中移除。需要本机数据时请直接运行 `bench`。
+> 本次本机 B0-torch / B0-trace / EXP-S0A 数据见 README 开头「本机实测」与
+> 「本机基准与 C 层开环剖析」。
 > 想快速安装/升级 CUDA 版 torch，可用国内镜像直链（cu124 示例）：
 > ```bat
 > pip install ^
@@ -846,13 +873,14 @@ python main.py bench D:\我的图库\壁纸 --limit 500 --fine-sample 64
 | 规模 | 粗筛索引 | ResNet18 全库(512维 fp32) | ResNet50 全库(2048维) | 建议 |
 | :--- | :--- | :--- | :--- | :--- |
 | 5k 张 | ~3 MB | ~10 MB | ~41 MB | 全开，GPU 建索引 ~15s |
-| 10 万张 | ~60 MB | ~200 MB | ~0.8 GB | 全开没问题 |
+| 10 万张 | ~65 MB | ~192 MB | ~0.8 GB | 全开没问题；当前 B0-torch 使用了 37,952 条索引，峰值 RSS 8,444.4 MB |
 | 200 万张 | ~1.2 GB | ~4 GB | ~16 GB | **用 resnet18** 或 `--no-store-fine`；粗筛换 faiss 二进制索引；磁盘索引分片 |
 
 > **侧车 `.npy` 格式下这些数字是“磁盘占用”而非“常驻内存”**：数值大数组按需
-> 换页（mmap），实测 444,189 块瓦片库（粗筛 232 MB + 精排 868 MB）打开后只多占
-> **76 MB** 常驻内存，其余由系统在内存压力下自动回收；旧 npz 格式则要一次性解压
-> 进内存（+1.18 GB）。需要立刻腾内存时点 GUI「🧹 释放索引内存」。
+> 换页（mmap），其余由系统在内存压力下自动回收；旧 npz 格式则要一次性解压
+> 进内存。需要立刻腾内存时点 GUI「🧹 释放索引内存」。
+> 历史 444,189 块瓦片库（粗筛 232 MB + 精排 868 MB）打开后 +76 MB 的实测属于
+> 旧版本记录，不代表当前索引。
 
 ## 八、实现要点与常见问题
 
@@ -863,14 +891,15 @@ python main.py bench D:\我的图库\壁纸 --limit 500 --fine-sample 64
   二值指纹(OTSU 自适应阈值)天然抵消了全局亮度/对比度差异，是廉价且稳定的“内容布局”指纹。
 - **OTSU 会不会在极端图（纯色）上崩？** 不会——OTSU 对单峰直方图会退化为全 0/全 255，
   Hu 矩退化为零向量、指纹全 0/全 1，这类图在粗筛里自然排后，由精排兜底。
-- **PNG 解码怎么选？** 默认 `--png-decoder cv2`（OpenCV 捆绑 libpng，比 Pillow 快
-  ~1.3×，与 Pillow 逐像素一致：实测指纹汉明差 0%、ResNet 余弦 1.0000）；个别坏 iCCP
-  文件刷出的 `libpng warning: iCCP: known incorrect sRGB profile` 现在**默认被过滤**
+- **PNG 解码怎么选？** 默认 `Config.png_decoder = "libdeflate"`（可用
+  `--png-decoder cv2|imagecodecs|pillow` 覆盖；CLI 留空表示不覆盖 Config，
+  以保证 GUI/Web/CLI 参数一致）；坏 iCCP 文件刷出的
+  `libpng warning: iCCP: known incorrect sRGB profile` 现在**默认被过滤**
   ——C 层 fd 2 改接管道 + 抽取线程，只吞已知噪音行、**其余原样转发**（实测一次解码
   51 行噪音被吞、1 行真实告警正常透出），避免刷屏挤占终端/日志；要完全关掉过滤加
   `--no-silence-png`（GUI 建库参数页「屏蔽 libpng/iCCP 噪音输出(推荐)」为默认勾选）；
-  想彻底不产生噪音则切 `--png-decoder pillow`（慢一些）。JPEG/WebP/TIFF/BMP 走
-  OpenCV 快速路径。
+  旧版 cv2 与 Pillow 的约 1.3× 对比和逐像素声明属于历史测试数据；当前版本请以实际
+  解码器选择和 `bench` 结果为准。JPEG/WebP/TIFF/BMP 继续走 OpenCV 快速路径。
 - **巨型图（几千万~上亿像素的长图/全景 PNG）怎么处理？** 支持入库检索：
   超过 256M 像素的文件跳过（防内存炸弹）；大图解码并发由 `big_decode_conc`
   钳制（默认 16，按内存余量调）；精排解码后先降采样到 ≤2048 边长再进模型，
@@ -879,16 +908,19 @@ python main.py bench D:\我的图库\壁纸 --limit 500 --fine-sample 64
   `draft` 降采样解码出缩略图。
 - **ResNet 特征为什么取 fc 前一层？** 那是“全局池化后、分类前”的通用视觉特征，
   比分类概率更适合做相似性度量；L2 归一化后点积即余弦相似度。
-- **索引文件的路径是绝对路径**，换机器/移动图库后需重新 build（README 指引）。
-- **参数一致性保护**：打开索引时会校验建库时的粗筛参数，不一致直接报错，
+- **索引文件的路径是绝对路径**；移动原图后需重新 build/同步路径。索引文件本身可复制到
+  另一前缀使用，只要图片路径仍然有效。
+- **参数一致性保护**：打开索引时会校验建库时的粗筛参数/归一化契约，不一致直接报错，
   避免“用新参数查旧索引”产生错乱结果；查索引请使用与 build 一致的参数，
   只有 `--coarse-k`、`--top-k`、权重类参数可以随意调。
-- **加图时精排索引怎么处理？** add 只对新增图抽 ResNet 特征并追加写回 fine 文件
-  （npz 整体重写，十万张级没问题；百万张级建议用 faiss/磁盘分片方案升级）。
-- **速度参考（5000 张实测）**：粗筛建库 ~4 s（~1300 张/秒），粗筛查询 ~10 ms/次，
-  单查询（粗筛+精排，CPU 稳态）~60 ms；**首次查询包含 ResNet 模型加载，约多 1~2 s**，
-  进程内第二次起即为稳态；GPU（4060 Laptop, FP16）上精排吞吐数百张/秒，
-  5000 张全库 ResNet 索引约 20~40 s（可用 `main.py bench` 实测本机）。
+- **加图时精排索引怎么处理？** add 只对新增图抽 ResNet 特征并追加写回 fine 侧车；
+  大规模扩展可改用 faiss/磁盘分片方案。
+- **速度参考**：当前 v3.5.2-beta 未宣称整体提速；当前本机 B0-torch / B0-trace 实测见
+  README 开头「本机实测」与「本机基准与 C 层开环剖析」。其他机器请用
+  `python main.py bench <目录>` 测量。
+- **v3.5.2 验证状态**：P0 回归 7/7、CLI 默认值 0/14 漂移、Web 无窗口验证通过；
+  历史遗留的 `verify_service.py` 参数字段、旧瓦片 mock 等失败仍如实记在 Release 说明中，
+  未被伪装成通过。
 </details>
 
 <details>
@@ -956,6 +988,29 @@ image-search/
 
 <details>
   <summary>更新日志</summary>
+
+### 2027-01-01（v3.5.2-beta：P0/内存安全/签名/分盘 CLI；CI 补齐 Web 前端与原生 PNG）
+
+- **P0 正确性**：混合批次检查点、`extract_batch` 归一化、跨 CUDA/CPU/OpenVINO 归一化、
+  多进程瓦片 `min_side` 槽位、瓦片前向故障重试、PNG 解压预期值保护全部修复。
+- **内存安全**：`stream_decode` 字节预算/在途上限、解码字节/原始 RGB/张量/GPU 中间结果释放，
+  保留队首防死锁路径。
+- **签名**：`FeatureCheckpoint` 增加 `norm_contract`/`norm_on_gpu` 校验；
+  `TorchPrepCache` v3，旧缓存/检查点不会静默复用。
+- **分盘插件**：多热图源、唯一热分盘、全量/增量同步、锁定/解锁、MD5/大小校验、
+  删除原图前置保护、进度日志与完整 CLI（`disk-split` / `add --use-hot-sources` / `stats --json`）。
+- **发布包补齐**：GitHub Actions 现场构建 `frontend/dist` 与 `_pngfast.pyd`，打包后强制校验；
+  v3.5.2-beta Release 已包含三个 exe、权重、Web 前端和原生 PNG 模块。
+- **本机基准与剖析（2027-01-01）**：B0-torch 干净生产基线 `F:\视频` 40,147 扫描 / 37,952 入库，
+  **370.05 s**；B0-trace 未提交插桩版 385.19 s（+4.09%）；EXP-S0A 判定随包 libdeflate
+  （1,692.3 MB/s）已是本机最快无损实现，封项。
+- **未包含**：性能实验回退，本版不宣称整体提速；测试状态与旧遗留见 Release 说明。
+
+### 2026-11-26（v3.5.1-beta：断点特征检查点 + u16 预处理缓存）
+
+- 新增按路径复用的 512 维精排特征检查点、manifest 原子提交、CRC/SHA/stat 校验；
+- 新增 u16 预处理缓存（约 301 KB/张），缓存与 fp16/fp32 物理隔离；
+- 校验工具与旧索引迁移脚本；发布分支为 refactor/v3.5.1-beta 系列。
 
 ### 2026-10-31（v3.5.0-beta：CPU/GPU 双路同源 + 批量 GPU 预处理）
 
