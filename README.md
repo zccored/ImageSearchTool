@@ -39,6 +39,8 @@
 - **本机基准与剖析（2027-01-01）**：B0-torch 干净生产基线 370.05 s；C 层开环
   B0-trace（未提交插桩）385.19 s、索引逐项一致；EXP-S0A 封项：随包 libdeflate 已是本机
   最快的无损 zlib 实现（1,692.3 MB/s），没有替换方案。
+- **PRE_DOWNSCALE 候选集（2027-01-01 全量复跑）**：触发 **5,022 张，全部为 PNG**；
+  源文件 40.272 GiB；当前阶段 **714.636 s / 10.95% of Worker**；逐图清单已保存。
 - **明确未包含**：无序解码、GPU 预处理流、PNG RGB/SIMD 旁路、异步检查点、同大小预去重、
   `Config.prep` 默认改为 `torch` 等纯性能实验均未进入本版；本版不宣称整体建库提速。
 
@@ -320,6 +322,24 @@ python gui_web.py        :: Web 版界面（另需系统 WebView2 运行时）
 - 全库 B0-trace 中 PNG_INFLATE 并发均值 539.6 MiB/s，相比单核 1,692.3 MiB/s 降约 3.1×；
   全库 20 线程瓶颈更可能来自内存带宽/共享资源竞争及 JPEG_DECODE、FILE_READ、
   PRE_DOWNSCALE 等大头（[推测]），不是单核 inflate 算法。
+
+### PRE_DOWNSCALE 候选大图（2027-01-01 19:42 全量复跑）
+
+- 触发 **5,022 张**，**全部是 PNG**；唯一路径 5,022，分布在 1,099 个目录；
+  源文件 **40.272 GiB**，解码输入 RGB **181.887 GiB**，缩放输出 RGB **42.766 GiB**；
+  平均 12.96 MP，最大 90.24 MP（9395×9605），最小 8.006 MP。
+- 尺寸分布：8–12 MP **2,934 张（58.42%）**、12–20 MP **1,612（32.10%）**、
+  20–50 MP **436（8.68%）**、50–100 MP **40（0.80%）**、≥100 MP 0 张。
+- C 层阶段 14 `PRE_DOWNSCALE`：**714.636 s / 10.95% of Worker (6,526.295 s)**；
+  mean **142.301 ms** / P50 **130.901 ms** / P90 **195.820 ms** / max **998.039 ms**；
+  `bytes_in` 195,299,533,773 / `bytes_out` 45,920,075,178。
+- 本次临时逐图 hook（不含日志写开销）测得纯 resize **655.373 s**，mean 130.5 ms /
+  P50 121.0 ms / P90 174.0 ms / max 940.2 ms。上一轮 B0-trace 无逐图 hook 的阶段口径为
+  **709.460 s / 10.37%**；两者均有 5,022 calls。
+- 逐图清单：`F:\项目测试存档\image-search-tests\image-search_20270101-194257_pre_downscale\pre_downscale_manifest.csv`
+  （另有 `large_png_paths.txt`、`pre_downscale_summary.json`、`PRE_DOWNSCALE_CENSUS.md`）。
+  这是下一步优化的**候选集与现状数据**，不是优化结论；当前 JPEG 大图已被 DCT 域缩放，
+  不进入 PRE_DOWNSCALE。
 
 ### 回归与未运行项
 
