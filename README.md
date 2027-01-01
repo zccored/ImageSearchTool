@@ -23,11 +23,14 @@
 > GPU 均值 27.42%（峰值 96.0%）；RSS 峰值 8,444.4 MB。B0-torch 基线未修改 `hybrid_search/`；
 > C 层开环剖析与 EXP-S0A 见下方「本机基准与 C 层开环剖析」。
 
-## 最近主要更新（2026-12-18 — 2027-01-01）
+## 最近主要更新（2026-12-18 — 2027-01-02）
 
 - **分盘插件**：多热图源、唯一热分盘、主盘总索引、全量/增量同步、索引锁定/解锁、
   MD5/大小校验、删除原图前置保护、复制阶段进度日志与完整 CLI（`disk-split` /
-  `add --use-hot-sources` / `stats --json`）。
+  `add --use-auto-sources` / `add --use-hot-sources` / `stats --json`）。
+- **自动索引目录（2027-01-02，功能分支）**：`active_sources` / `index_targets` 同序号配对，
+  缺任一侧跳过，增量按「源目录 → 索引目标」路由；GUI 增加活页表/默认表与索引表/默认表，
+  CLI 新增 `add --use-auto-sources`（扫描全部手动图源）。
 - **v3.5.1-beta**：断点特征检查点、u16 预处理缓存、缓存/检查点签名与校验链路。
 - **v3.5.2-beta**：P0-1～P0-6 正确性修复、`stream_decode` 字节预算/在途上限与及时释放、
   跨 CUDA/CPU/OpenVINO 归一化统一、严格检查点/缓存签名、多进程瓦片槽位与故障重试、
@@ -68,9 +71,9 @@
   张量和 GPU 中间结果；保留队首防死锁路径。
 - **检查点/缓存签名**：`FeatureCheckpoint` 增加 `norm_contract` / `norm_on_gpu` 严格校验；
   `TorchPrepCache` 升级到 v3；旧检查点/旧缓存不会静默混用。
-- **分盘插件**：支持多热图源、唯一热分盘、全量/增量同步、锁定/解锁、MD5/大小校验、
-  删除原图前置条件保护、复制阶段进度与完整 CLI（`disk-split`、`add --use-hot-sources`、
-  `stats --json`）。
+- **分盘插件**：支持多热图源、唯一热分盘、自动索引目录配对、全量/增量同步、锁定/解锁、
+  MD5/大小校验、删除原图前置条件保护、复制阶段进度与完整 CLI（`disk-split`、
+  `add --use-auto-sources` / `add --use-hot-sources`、`stats --json`）。
 - **明确不包含**：纯性能实验（无序解码、GPU 预处理流、PNG RGB/SIMD 旁路、异步检查点、
   同大小预去重、`Config.prep` 默认改 `torch`）已回退；本版不宣称整体提速。
   已知历史测试失败与未运行脚本见发布说明。
@@ -701,7 +704,7 @@ main.py 启动后会弹**启动确认框**（人工点击后才进主程序）�
   <summary>CLI命令行快速开始</summary>
 
 > 完整 CLI 参考（全部子命令、分盘/多热图源、JSON 协议、流水线示例）：
-> [docs/cli.md](https://github.com/zccored/ImageSearchTool/blob/bugfix/v3.5.2-beta-zccored-2027.01.01/docs/cli.md)（v3.5.2 分支）
+> [docs/cli.md](https://github.com/zccored/ImageSearchTool/blob/feat/disk-split-auto-index/docs/cli.md)（功能分支）
 
 ## 一、快速开始（5k 张模拟测试）
 
@@ -751,7 +754,7 @@ python main.py build-fine --prefix E:\index\gallery
 | 子命令 | 作用 |
 | :--- | :--- |
 | `build <图库目录>` | 从零建索引（粗筛必建；默认同时预构建 ResNet 全库索引） |
-| `add [新增目录]` | 增量入库；`--use-hot-sources` 合并扫描全部热图源；路径/MD5 重复都会跳过 |
+| `add [新增目录]` | 增量入库；`--use-hot-sources` 只扫热图源；`--use-auto-sources` 扫全部手动图源并按自动配对路由；路径/MD5 重复都会跳过 |
 | `build-fine` | 给已有粗筛索引补建/重建 ResNet 全库索引 |
 | `whiten` | 生成/重建精排白化侧车（ZCA/PCA，免重建） |
 | `build-tiles <目录>` / `add-tiles <目录>` | 瓦片(局部)索引全量/增量 |
@@ -761,7 +764,7 @@ python main.py build-fine --prefix E:\index\gallery
 | `stats` | 索引统计（支持 `--json`；**也接受 feature 参数**，用于对非默认解码器建的索引显式声明基准） |
 | `compact` | 旧 npz 索引 → 侧车 `.npy` 快载格式（`--delete-legacy` 删旧文件）；**不做参数一致性校验**（只转存储格式），因此不需要 feature 参数 |
 | `bench <目录>` | 硬件吞吐基准：粗筛/精排/检索延迟实测（接受 feature 参数） |
-| `disk-split`（别名 `split`） | 分盘插件：状态、配置图源/多热图源/热分盘、同步、索引扫描；支持 `--json` |
+| `disk-split`（别名 `split`） | 分盘插件：状态、配置图源/多热图源/热分盘、同步、索引扫描；自动配对通过 GUI 或 JSON 配置；支持 `--json` |
 
 ## 四、关键参数（都有 CLI 开关，`python main.py search -h` 查看）
 

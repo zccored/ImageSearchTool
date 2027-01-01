@@ -1,8 +1,25 @@
 # ImageSearchTool CLI 参考（自动化/流水线）
 
-> 适用版本：v3.5.1-beta 分支（含分盘插件、BMP 优化、多热图源）。
+> 适用版本：`feat/disk-split-auto-index` 功能分支（含自动索引目录、分盘路由；NAS 包构建提交 `7fee46e`）。
 > 入口：`ImageSearchCLI.exe`（发布包）或 `python main.py`（源码）。
 > 所有命令都支持 `-h/--help`；本页重点说明流水线可依赖的参数、输出和退出码。
+
+## 0. 交接摘要（先看）
+
+- **NAS 当前运行包**：`W:\ImageSearchPackage\ImageSearch`（NAS 本机路径 `C:\NAS-Share\ImageSearchPackage\ImageSearch`）。
+  包内自带完整运行环境，**不需要 NAS 安装 Python**；`ImageSearchCLI.exe`、`ImageSearchGUI.exe`、`ImageSearchWeb.exe` 必须和 `_internal/` 整个目录一起使用，不能只拷 exe。
+- **当前包来源**：分支 `feat/disk-split-auto-index`，提交 `7fee46e`，本地构建于 `2027-01-02 01:22`。
+- **旧运行包备份**：`Y:\_backs\ImageSearchPackage-ImageSearch-20270102-011627`。
+- **源码镜像**：`W:\ImageSearchTool`（已同步同一功能分支的已跟踪文件；不是运行包）。
+- **本分支新增**：自动索引目录、`add --use-auto-sources`、增量按源目录路由；旧的 `--use-hot-sources` 仍保留为只扫热图源的兼容入口。
+- **自动配对的配置入口**：当前 CLI **没有** `--add-pair` 这类参数；配对请用 GUI 的「自动索引目录」，或在插件空闲时直接编辑 `disk_split.json`（无头环境写法见第 5 节）。其他 `disk-split` 配置命令会保留 `active_sources` / `index_targets`，`disk-split --json` 也会返回它们。
+- **快速自检（在 NAS 上直接运行 exe）**：
+
+```powershell
+$exe = 'C:\NAS-Share\ImageSearchPackage\ImageSearch\ImageSearchCLI.exe'
+& $exe add --help                         # 应包含 --use-auto-sources
+& $exe disk-split --prefix 'C:\NAS-Share\ImageGalleryTemp\视频\.gallery_index\gallery' --json
+```
 
 ## 1. 基础约定
 
@@ -27,8 +44,9 @@ W:\ImageSearchPackage\ImageSearch\ImageSearchCLI.exe <子命令> [参数]
 
 - 默认索引前缀 `./gallery`，实际流水线建议始终显式传 `--prefix`。
 - `build`/`add` 在 `disk_split.json` 已启用时自动触发分盘同步：
-  - `build` → 全量分盘复制；
-  - `add` → 只复制到热分盘（增量）。
+  - `build` → 全量复制到全部分盘（`incremental=False`）；
+  - `add` → 增量复制：存在自动索引配对时按源目录路由；没有配对时仍只复制到热分盘。
+- GUI 的增量会扫描全部手动图源；CLI 用 `add --use-auto-sources` 扫描全部手动图源，用 `add --use-hot-sources` 只扫描热图源；`add <img_dir>` 只扫描指定目录。`add --use-hot-sources` 和 `add <img_dir>` 如果配置了自动配对，仍然按源目录路由目标。
 - 所有需要索引的命令都可显式传特征/解码参数；**查旧索引时要带与建库相同的硬参数**，否则可能因 meta 校验失败返回 2。
 
 ## 2. 公共参数
@@ -80,7 +98,7 @@ W:\ImageSearchPackage\ImageSearch\ImageSearchCLI.exe <子命令> [参数]
 | 命令 | 用途 |
 |---|---|
 | `build <img_dir>` | 从零构建整图索引；启用分盘时复制到全部分盘 |
-| `add [img_dir]` | 增量入库；`--use-hot-sources` 合并扫描全部热图源；复制到热分盘 |
+| `add [img_dir]` | 增量入库；`--use-hot-sources` 只扫热图源；`--use-auto-sources` 扫全部手动图源；存在自动配对时按源目录路由 |
 | `build-fine` | 为已有粗筛索引补建 ResNet 全库特征 |
 | `whiten` | 生成/重建精排白化侧车（ZCA/PCA） |
 | `build-tiles <img_dir>` | 从零构建瓦片（局部）索引 |
@@ -91,7 +109,7 @@ W:\ImageSearchPackage\ImageSearch\ImageSearchCLI.exe <子命令> [参数]
 | `bench <img_dir>` | 硬件吞吐基准 |
 | `stats` | 索引统计；支持 `--json` |
 | `compact` | 旧 npz 索引转侧车 `.npy` 快载格式 |
-| `disk-split`（别名 `split`） | 分盘插件状态/配置/同步/扫描；支持 `--json` |
+| `disk-split`（别名 `split`） | 分盘插件状态/配置/同步/扫描；自动配对字段可通过 GUI 或 JSON 配置；支持 `--json` |
 
 ## 4. 各命令说明
 
@@ -111,17 +129,24 @@ ImageSearchCLI.exe build <img_dir> --prefix P --force [--limit N] [公共参数]
 # 指定目录增量
 ImageSearchCLI.exe add <img_dir> --prefix P [--limit N] [公共参数]
 
-# 从分盘配置的全部热图源增量（推荐流水线）
+# 兼容旧流水线：只合并扫描热图源
 ImageSearchCLI.exe add --prefix P --use-hot-sources [--limit N] [公共参数]
 
-# 自动索引目录已配对时，扫描全部手动图源并按配对口令路由
+# 自动索引目录：扫描全部手动图源并按配对路由（推荐）
 ImageSearchCLI.exe add --prefix P --use-auto-sources [--limit N] [公共参数]
 ```
 
-- `--use-hot-sources` 与 `img_dir` 二选一；合并扫描 `hot_sources` 中全部目录、去重。
-- `--use-auto-sources` 扫描 `incremental_sources()`，即全部手动图源；同步按自动索引配对路由（未配对时所有源到热分盘）。
-- 要求分盘插件已启用且至少有一个热图源；任一路径不存在返回 2。
-- 索引成功后自动按 **热分盘** 增量复制（`incremental=True`）。
+- `--use-hot-sources`：合并扫描 `hot_sources` 中全部目录并去重；要求分盘插件已启用且至少有一个热图源。
+- `--use-auto-sources`：扫描 `sources` 中全部手动图源并去重；要求分盘插件已启用且至少有一个图源。
+- 上述两个选项与 `img_dir` 二选一；任意一个图源目录不存在/离线时返回 2，不扫描整个主库。
+- 增量索引结束后，若存在自动索引配对（`active_sources` / `index_targets` 非空），按源目录匹配目标：
+  - 手动热图源 → `hot_target`；
+  - 活页表源 → 对应序号的索引目标；
+  - 活页表中缺一侧的行跳过（输出 `unmapped`）；
+  - 其余手动图源 → `hot_target`；
+  - 不属于任何图源目录的路径也回退 `hot_target`。
+  若没有配置自动索引配对，仍只复制到 `hot_target`。
+- 新增的 `--use-auto-sources` 目的：无头流水线不需要依赖 GUI 也能按「全部手动图源」扫描；没有自动配对时等价于所有源都复制到热分盘。
 - `delete_source=true` 时，只有目标 MD5 与索引一致才允许删除源图；否则中止删除。
 
 ### build-fine
@@ -230,15 +255,24 @@ ImageSearchCLI.exe disk-split --prefix P [动作] [配置项] [--json]
 | `--scan` | 按总索引 `paths.npy` 扫描并锁定（JSON 含全部路径） |
 | `--sync` | 立即同步；默认全量，可加 `--full` / `--incremental` |
 | `--force` | 配置已锁定时仍允许 `--sync` |
-| `--full` / `--incremental` | 与 `--sync` 用：全部分盘 / 仅热分盘 |
+| `--full` / `--incremental` | 与 `--sync` 用：全部分盘 / 增量（有配对按源路由，否则仅热分盘） |
 | `--json` | 状态、扫描、同步输出 JSON |
+
+> **自动索引配对配置**：当前 CLI **没有** `--add-pair` / `--remove-pair` / `--clear-pairs` 参数。自动配对只能通过以下两种方式配置：
+> 1. GUI「自动索引目录」：左侧默认表选源 → 右侧默认表选分盘 → 「加入索引表（配对）」；
+> 2. 无头环境直接编辑 `<prefix 所在目录>\disk_split.json` 的 `active_sources` / `index_targets`，PowerShell 示例见第 5 节。
+>
+> 通过 CLI 修改其它分盘字段、或运行 `disk-split --json`，会读取并保留这两个字段；不会丢掉已有配对。
 
 规则：
 
 - 配置修改前若 `locked=true`，必须 `--unlock`（或先单独解锁）；`--sync` 在锁定时需 `--unlock` 或 `--force`。
 - 图源必须位于 `source_root` 下（或等于 `source_root`）；分盘不能与 source_root 重叠。
 - 热图源可以多个，但必须是 `sources` 的子集；热分盘有且只有一个。
-- 自动索引配对字段 `active_sources` / `index_targets` 同序号一一对应；未进入活页表的源跟随 `hot_target`，缺任一侧跳过。
+- 自动索引配对字段 `active_sources` / `index_targets` 同序号一一对应；未进入活页表的源（默认表）跟随 `hot_target`，缺任一侧跳过。
+- 手动热图源优先级最高：一个源若是热图源，它原来的活页表行会被清空，并路由到 `hot_target`；不要再把同一个热图源作为活页配对使用。
+- 右侧默认表只是展示未进入索引表的分盘目录，不参与自动路由。
+- 不属于任何 `sources` 的路径（如主图库根目录下的散图）会回退到 `hot_target`；入库前应把图片归属到明确的源目录。
 - `--add-source` 不会自动加为热图源，需要显式 `--add-hot-source`。
 - GUI 会在图源为空时自动列出直接子目录；CLI **不自动发现**，流水线应显式传 `--add-source`/`--add-hot-source`。
 - `--scan` 会把配置锁定；之后修改需解锁。
@@ -247,35 +281,63 @@ ImageSearchCLI.exe disk-split --prefix P [动作] [配置项] [--json]
 ## 5. 流水线示例（PowerShell）
 
 ```powershell
-$exe    = 'W:\ImageSearchPackage\ImageSearch\ImageSearchCLI.exe'
+$exe    = 'C:\NAS-Share\ImageSearchPackage\ImageSearch\ImageSearchCLI.exe'
 $prefix = 'C:\NAS-Share\ImageGalleryTemp\视频\.gallery_index\gallery'
 $root   = 'C:\NAS-Share\ImageGalleryTemp\视频'
 $A      = Join-Path $root '批次A'
 $B      = Join-Path $root '批次B'
-$target = 'D:\主图库\目标盘'
+$targetMain = 'D:\主图库\目标盘A'
+$targetB    = 'E:\主图库\目标盘B'
 
-# 1) 配置分盘（先解锁；多热图源 + 单热分盘；试运行保留原图）
+# 1) 解锁并配置手动源、分盘、热分盘；先不配置自动配对
 & $exe disk-split --prefix $prefix --unlock --enable --keep-source `
   --source-root $root `
   --add-source $A --add-source $B `
-  --add-hot-source $A --add-hot-source $B `
-  --add-target $target --hot-target $target --json | Out-File config.json -Encoding utf8
+  --add-target $targetMain --add-target $targetB `
+  --hot-target $targetMain --json
 
-# 2) 构建全量索引并全量分发（会自动复制到所有 targets）
+# 2) 配置自动配对：B -> $targetB
+#    GUI 做法：自动索引目录左侧默认表选 B，右侧默认表选 $targetB，点「加入索引表（配对）」。
+#    无头环境：直接编辑 <prefix 所在目录>\disk_split.json（保留其它字段）。
+$cfgPath = Join-Path (Split-Path $prefix) 'disk_split.json'
+$cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$cfg | Add-Member -NotePropertyName active_sources -NotePropertyValue @($B) -Force
+$cfg | Add-Member -NotePropertyName index_targets -NotePropertyValue @($targetB) -Force
+$json = $cfg | ConvertTo-Json -Depth 10
+# UTF-8 无 BOM，避免 Python json.load 失败
+[System.IO.File]::WriteAllText($cfgPath, $json,
+  (New-Object System.Text.UTF8Encoding -ArgumentList $false))
+
+# 3) 确认配对（status.active_sources / index_targets）
+& $exe disk-split --prefix $prefix --json
+
+# 4) 全量构建并全量分发（自动复制到全部 targets）
 & $exe build $root --prefix $prefix --backend auto --no-progress
 if ($LASTEXITCODE -ne 0) { throw "build failed: $LASTEXITCODE" }
 
-# 3) 下一次增量：合并扫描全部热图源，只复制到热分盘
-& $exe add --prefix $prefix --use-hot-sources --backend auto --no-progress
+# 5) 增量：扫描全部手动图源；B -> $targetB，A（默认表）-> $targetMain
+& $exe add --prefix $prefix --use-auto-sources --backend auto --no-progress
 if ($LASTEXITCODE -ne 0) { throw "add failed: $LASTEXITCODE" }
 
-# 4) 锁定配置，流水线后续只能 --unlock 后编辑
+# 5b) 兼容旧流水线：只扫热图源；目标路由规则不变
+# & $exe add --prefix $prefix --use-hot-sources --backend auto --no-progress
+
+# 6) 锁定配置；流水线后续只能 --unlock 后编辑
 & $exe disk-split --prefix $prefix --lock --json
 
-# 5) 机读验收
+# 7) 机读验收
 & $exe stats --prefix $prefix --json
 & $exe disk-split --prefix $prefix --json
 ```
+
+说明：
+
+- 若只想用 legacy 热图源方案：在步骤 1 额外 `--add-hot-source $A`，把步骤 5 换成
+  `add --use-hot-sources`；不会涉及自动配对。
+- 自动配对字段建议保持等长、同序号；某一行只有一侧时该行会被跳过。
+- 直接编辑 `disk_split.json` 前先 `--unlock` 并确保没有正在运行的建库/同步；编辑后建议立刻用
+  `disk-split --json` 回读确认。
+- GUI 的「手动图源目录」优先级最高：某个源被设为热图源后，它会从活页表行中清空并走 `hot_target`。
 
 全量补同步/只补热盘：
 
@@ -294,7 +356,7 @@ if ($LASTEXITCODE -ne 0) { throw "add failed: $LASTEXITCODE" }
 
 - `--delete-source` 只有在每个目标文件存在且 MD5 与索引一致时才会删除；
 - 目标缺失/冲突/复制失败时输出 `delete_aborted=true`，保留原文件；
-- 索引文件始终留在主盘，新路径改写为热分盘路径。
+- 索引文件始终留在主盘；增量自动路由时新路径写到该路径对应目标，全量/无配对时写到热分盘。
 
 ## 6. 自动化 JSON 协议
 
@@ -335,6 +397,9 @@ if ($LASTEXITCODE -ne 0) { throw "add failed: $LASTEXITCODE" }
     "all_targets": ["D:/..."],
     "hot_target": "D:/...",
     "incremental": true,
+    "auto_routed": true,
+    "unmapped": 0,
+    "used_targets": ["D:/...", "E:/..."],
     "locked": true
   }
 }
@@ -352,6 +417,8 @@ if ($LASTEXITCODE -ne 0) { throw "add failed: $LASTEXITCODE" }
 ```
 
 - `--json` 时日志仍写 stderr；请只读取 stdout。`--scan --json` 含全部路径，输出可能很大。
+- 同步报告新增：`auto_routed`（本次增量是否走自动配对）、`unmapped`（缺目标/无法路由而跳过的张数）、`used_targets`（本次实际写入的目标目录）。`unmapped > 0` 或 `delete_aborted=true` 时不要忽略。
+- `status.active_sources` / `status.index_targets` 为自动配对表；数组元素为空字符串表示该行等待补源/补目标，缺一侧的行不会执行。
 - `stats --json` 的结构由 `HybridEngine.stats()` 返回，包含 `prefix/n/features/fine/files`。
 - `search --json result.json` 的结果文件含 `results[]`（rank/path/fine_score/coarse_score/d_hu/d_fp/box/match_kind）。
 
@@ -366,13 +433,18 @@ if ($LASTEXITCODE -ne 0) { throw "add failed: $LASTEXITCODE" }
 | 图源不在 `source_root` 下 | 退出 2 |
 | 分盘与主图库根重叠 | 退出 2 |
 | `add --use-hot-sources` 但未启用/无热图源 | 退出 2 |
-| 热图源目录不存在/离线 | 退出 2，不扫描整个主库 |
+| `add --use-auto-sources` 但未启用/无手动图源 | 退出 2 |
+| 热图源/自动图源目录不存在或离线 | 退出 2，不扫描整个主库 |
+| 自动配对的某行缺源或缺目标 | 该行跳过并计入同步报告 `unmapped`；不猜目标 |
+| 自动配对行目标不在 `targets` / 目标与主库重叠 | 加载配置时清空该侧单元格，缺一侧的行不执行 |
 | 目标 MD5 不一致/复制失败 | 同步报告 `conflict`，`delete_source=true` 时 `delete_aborted=true`，保留原文件 |
 | 索引硬参数与 meta 不一致 | 退出 2，按建库参数传参或重建 |
 
 ## 8. 与 GUI 的边界
 
 - 分盘配置存在主盘 `<prefix 所在目录>/disk_split.json`，CLI/GUI 共用。
-- GUI 独有的功能：自动列出 `source_root` 直接子目录、右键多选切换热图源、拖拽置顶、实时可视化、性能图 UI。
+- GUI 独有的功能：自动列出 `source_root` 直接子目录、右键多选切换热图源、拖拽置顶、自动索引目录配对表、实时可视化、性能图 UI。
+- **当前 CLI 没有自动配对的增删参数**（如 `--add-pair`）；配对请用 GUI「自动索引目录」，或无头编辑 `disk_split.json`。CLI 的其余配置命令和 JSON 状态会保留配对字段。
+- GUI 增量默认扫描全部手动图源；CLI 默认 `add <img_dir>` 只扫指定目录，流水线用 `--use-auto-sources` 扫描全部手动源，`--use-hot-sources` 只扫热图源。
 - CLI 不自动扫描/发现图源，不自动右键/拖拽；流水线应显式维护 `sources/hot_sources`。
 - `ingest` 交接流水线仍按其既有 request JSON 协议运行；分盘同步由 `build`/`add` 钩子触发。

@@ -88,6 +88,7 @@ ImageSearchCLI.exe disk-split --prefix P --scan --json
 - CLI 不会自动发现图源；必须显式 `--add-source` / `--add-hot-source`。
 - 多热图源：`hot_sources` 列表；热分盘：唯一 `hot_target`。
 - 自动索引配对：`active_sources` / `index_targets` 同长度、同序号；`--use-auto-sources`（及 GUI 增量）扫描全部手动图源。
+- 当前 CLI 没有 `--add-pair` / `--remove-pair` 等自动配对参数；配对请用 GUI「自动索引目录」或直接编辑 `<prefix 所在目录>\disk_split.json`，完整 JSON 示例见 [cli.md](cli.md) 第 5 节。
 - 自动路由在增量同步时按源目录匹配：手动热图源 → `hot_target`；活页配对 → 对应索引目标；其余手动图源 → `hot_target`。
 - 锁定配置修改需 `--unlock`；锁定同步需 `--unlock` 或 `--force`。
 - `build`/`add` 在插件启用时自动同步；全量仍复制到全部分盘，增量按自动路由（无配对时旧逻辑只写热分盘）。
