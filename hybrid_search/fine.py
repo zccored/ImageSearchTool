@@ -362,26 +362,43 @@ class ResNetExtractor:
         变尺寸 float32 GPU 张量同时驻留推高 WDDM 提交内存。
         """
         from .prep_torch import transform_to_device
+        from . import png_fast as _pf
         import torch
         import time as _t
         if not rgbs:
             return None
+        prof = _pf.prof_is_enabled()
+        t_gp0 = _pf.prof_now() if prof else 0
         t0 = _t.perf_counter()
         dev = "cpu" if (str(self.device).startswith("cuda")
                         and not torch.cuda.is_available()) else self.device
+        is_cuda = str(dev).startswith("cuda")
         batched = torch.empty((len(rgbs), 3, 224, 224), device=dev,
                               dtype=torch.float32)
+        in_bytes = 0
         for i, rgb in enumerate(rgbs):
+            if prof:
+                in_bytes += _item_nbytes(rgb)
             t = transform_to_device(rgb, dev)
             batched[i].copy_(t)
             del t
+        if prof:
+            if is_cuda:
+                torch.cuda.synchronize()
+            _pf.prof_record(_pf.ST_GPU_PREP, _pf.prof_now() - t_gp0,
+                            in_bytes, batched.numel() * 4)
         t1 = _t.perf_counter()
         if getattr(self, "capture_prep", False):
             _dt = torch.float32 if getattr(self, "capture_dtype", "fp16") == "fp32" else torch.float16
             self.last_prepared_cpu = batched.detach().to(dtype=_dt, device="cpu")
         else:
             self.last_prepared_cpu = None
+        t_gf0 = _pf.prof_now() if prof else 0
         out = self._forward([batched])
+        if prof:
+            _pf.prof_record(_pf.ST_GPU_FORWARD, _pf.prof_now() - t_gf0,
+                            batched.numel() * 4,
+                            (out.nbytes if out is not None else 0))
         del batched
         self.last_times = (t1 - t0, 0.0, _t.perf_counter() - t1)
         return out
@@ -597,8 +614,13 @@ class ResNetExtractor:
         all_feats: List[np.ndarray] = []
         all_ok: List[str] = []
         processed = 0
+        from . import png_fast as _pf
+        prof = _pf.prof_is_enabled()
         while True:
+            t_wq0 = _pf.prof_now() if prof else 0
             item = prep_q.get()
+            if prof:
+                _pf.prof_record(_pf.ST_MAIN_WAIT_QUEUE, _pf.prof_now() - t_wq0, 0, 0)
             if item is None:
                 break
             if isinstance(item, tuple) and item and item[0] == "ERR":

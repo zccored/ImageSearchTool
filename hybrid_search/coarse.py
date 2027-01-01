@@ -69,9 +69,15 @@ def extract_binary_features(gray: np.ndarray, cfg: Config):
     从灰度图直接算粗筛特征（供“融合建库”单遍解码复用，避免重复解码）：
     返回 (binary_64x64, hu|None, fp|None)。异常向调用方抛出。
     """
+    from . import png_fast as _pf
+    prof = _pf.prof_is_enabled()
     binary = _to_binary(gray, cfg)
+    t_hf = _pf.prof_now() if prof else 0
     hu = _hu_of_binary(binary) if cfg.use_hu else None
     fp = _fp_of_binary(binary, cfg) if cfg.use_fp else None
+    if prof:
+        _pf.prof_record(_pf.ST_COARSE_OTSU_HU_FP, _pf.prof_now() - t_hf,
+                        binary.nbytes, (fp.nbytes if fp is not None else 0))
     return binary, hu, fp
 
 
@@ -113,17 +119,32 @@ def auto_threads(requested: int) -> int:
 
 def _to_binary(gray: np.ndarray, cfg: Config) -> np.ndarray:
     """灰度 -> 高斯降噪 -> 统一尺寸 -> OTSU 二值化，返回 0/255 的 uint8 图。"""
+    from . import png_fast as _pf
+    prof = _pf.prof_is_enabled()
     # 重型图（长图/全景）先降到 ≤1024 边长再做高斯/OTSU：
     # 指纹网格只有 64×64，提前降采样省几十倍内存与 CPU，不损失判别力
     if gray.size > 8_000_000:
+        t_pr = _pf.prof_now() if prof else 0
+        in_nb = gray.nbytes
         scale = 1024.0 / max(gray.shape)
         gray = cv2.resize(gray, (max(1, int(gray.shape[1] * scale)),
                                  max(1, int(gray.shape[0] * scale))),
                           interpolation=cv2.INTER_AREA)
+        if prof:
+            _pf.prof_record(_pf.ST_COARSE_PRE_RESIZE, _pf.prof_now() - t_pr,
+                            in_nb, gray.nbytes)
     k = cfg.coarse_blur
     if k > 1 and k % 2 == 0:
         k += 1  # 高斯核必须是奇数
-    blurred = cv2.GaussianBlur(gray, (k, k), 0) if k > 1 else gray
+    if k > 1:
+        t_gb = _pf.prof_now() if prof else 0
+        blurred = cv2.GaussianBlur(gray, (k, k), 0)
+        if prof:
+            _pf.prof_record(_pf.ST_COARSE_GAUSSIAN_BLUR, _pf.prof_now() - t_gb,
+                            gray.nbytes, blurred.nbytes)
+    else:
+        blurred = gray
+    t_ot = _pf.prof_now() if prof else 0
     size = cfg.coarse_size
     resized = cv2.resize(blurred, (size, size), interpolation=cv2.INTER_AREA)
     # 二值化前的亮度/对比度归一化（opt-in）：
@@ -142,6 +163,9 @@ def _to_binary(gray: np.ndarray, cfg: Config) -> np.ndarray:
     _, binary = cv2.threshold(resized, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     if cfg.invert_binary and np.count_nonzero(binary > 127) > binary.size // 2:
         binary = 255 - binary  # 白多则取反，弱化前景/背景极性差异
+    if prof:
+        _pf.prof_record(_pf.ST_COARSE_OTSU_HU_FP, _pf.prof_now() - t_ot,
+                        blurred.nbytes, binary.nbytes)
     return binary
 
 

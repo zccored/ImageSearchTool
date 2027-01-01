@@ -68,6 +68,98 @@ _scratch_used = 0
 _budget_lock = threading.Lock()
 _STATS: Dict[str, int] = {}
 _STATS_LOCK = threading.Lock()
+_ROUTE_STATS: Dict[str, int] = {}
+_ROUTE_LOCK = threading.Lock()
+_PROF_CACHE = {"enabled": False}
+
+
+def prof_is_enabled() -> bool:
+    """C 层开环剖析是否开启（默认 False，无锁 fast check）。"""
+    return _PROF_CACHE["enabled"]
+
+
+def prof_configure(enabled: bool) -> None:
+    """开启/关闭 C 层开环剖析（仅在 IMAGE_SEARCH_C_PROF=1 时由 engine 调用）。"""
+    nat = _load_native()
+    on = bool(enabled) and bool(nat) and hasattr(nat, "prof_set_enabled")
+    if on:
+        nat.prof_set_enabled(1)
+        _PROF_CACHE["enabled"] = True
+    else:
+        _PROF_CACHE["enabled"] = False
+        if nat and hasattr(nat, "prof_set_enabled"):
+            nat.prof_set_enabled(0)
+
+
+def prof_reset() -> None:
+    nat = _load_native()
+    if nat and hasattr(nat, "prof_reset"):
+        nat.prof_reset()
+    route_reset()
+
+
+def prof_now() -> int:
+    nat = _load_native()
+    return nat.prof_now() if (nat and hasattr(nat, "prof_now")) else 0
+
+
+def prof_record(stage_id: int, ticks: int, bytes_in: int = 0, bytes_out: int = 0) -> None:
+    nat = _load_native()
+    if nat and hasattr(nat, "prof_record"):
+        nat.prof_record(stage_id, ticks, bytes_in, bytes_out)
+
+
+def prof_snapshot() -> dict:
+    nat = _load_native()
+    if nat and hasattr(nat, "prof_snapshot"):
+        return nat.prof_snapshot()
+    return {"qpc_freq": 0, "prof_enabled": False, "stages": {}}
+
+
+def route_reset() -> None:
+    with _ROUTE_LOCK:
+        _ROUTE_STATS.clear()
+
+
+def route_bump(key: str, n: int = 1) -> None:
+    with _ROUTE_LOCK:
+        _ROUTE_STATS[key] = _ROUTE_STATS.get(key, 0) + n
+
+
+def route_set(key: str, val: int) -> None:
+    with _ROUTE_LOCK:
+        _ROUTE_STATS[key] = int(val)
+
+
+def route_stats() -> Dict[str, int]:
+    with _ROUTE_LOCK:
+        return dict(_ROUTE_STATS)
+
+
+# 与 png_filter_simd.h 枚举一致的阶段 ID
+ST_FILE_READ = 0
+ST_MD5 = 1
+ST_PNG_PARSE = 2
+ST_PNG_INFLATE = 3
+ST_PNG_BYPASS_GLUE = 10
+ST_PNG_CV2_FALLBACK = 11
+ST_JPEG_DECODE = 12
+ST_OTHER_DECODE = 13
+ST_PRE_DOWNSCALE = 14
+ST_CVTCOLOR = 15
+ST_COARSE_PRE_RESIZE = 16
+ST_COARSE_GAUSSIAN_BLUR = 17
+ST_COARSE_OTSU_HU_FP = 18
+ST_WORKER_TOTAL = 19
+ST_COARSE_COMMIT = 20
+ST_GPU_PREP = 21
+ST_GPU_FORWARD = 22
+ST_DISK_SAVE = 23
+ST_MAIN_WAIT_QUEUE = 24
+ST_JPEG_PROBE = 25
+ST_JPEG_IMDECODE = 26
+ST_JPEG_BGR_TO_RGB = 27
+ST_JPEG_PIL_FALLBACK = 28
 
 
 def _return_scratch_budget(size):
@@ -426,72 +518,174 @@ def ldf_decompress_into(blob: bytes, out: np.ndarray) -> bool:
     return rc == 0 and actual.value == expect
 
 
+def _ensure_c_handle():
+    """C 层直绑 libdeflate.dll 的线程本地解压器句柄（仅开环剖析启用时走）。"""
+    resources = _thread_resources()
+    ch = getattr(resources, "c_handle", None)
+    if ch is not None:
+        return ch
+    nat = _load_native()
+    pair = _load_libdeflate()
+    if not nat or not pair or not hasattr(nat, "bind_libdeflate"):
+        return None
+    dll_path = pair[1]
+    rc = nat.bind_libdeflate(dll_path)
+    if rc != 0:
+        return None
+    h = nat.ldf_alloc_decompressor()
+    if not h:
+        return None
+    weakref.finalize(resources, nat.ldf_free_decompressor, h)
+    resources.c_handle = h
+    return h
+
+
 def decode_rgb(data: bytes) -> Optional[np.ndarray]:
     """PNG 字节 → (H, W, 3) uint8 RGB（与 cv2 IMREAD_COLOR_RGB 语义对齐）。
 
     不支持/异常一律返回 None（调用方回退 cv2）；`stats()` 里有原因计数。
     """
+    prof_on = _PROF_CACHE["enabled"]
+    if not prof_on:
+        info = _parse_ihdr(data)
+        if info is None:
+            _bump("fallback_badheader")
+            return None
+        w, h, depth, ctype, interlace = info
+        if depth != 8:
+            _bump("fallback_depth%d" % depth)
+            return None
+        if ctype not in _SUPPORTED_CT:
+            _bump("fallback_ctype%d" % ctype)
+            return None
+        if ctype not in _BYPASS_CT:                    # 见 _BYPASS_CT：不值得开旁路的档
+            _bump("skip_ctype%d" % ctype)
+            return None
+        if interlace != 0:
+            _bump("fallback_interlaced")
+            return None
+        if not _load_native() or not _load_libdeflate():
+            _bump("fallback_nodeps")
+            return None
+        idat, has_trns = _idat_and_flags(data)
+        if not idat:
+            _bump("fallback_noidat")
+            return None
+        if has_trns:
+            # RGB + tRNS：libpng/OpenCV 会做 tRNS→alpha 展开，为稳妥直接回退
+            _bump("fallback_trns")
+            return None
+
+        channels = 4 if ctype == _CT_RGBA else 3
+        expect = h * (w * channels + 1)
+        if expect <= 0 or expect > (1 << 31):
+            _bump("fallback_toobig")
+            return None
+        ent = _ensure_handle()
+        if ent is None:
+            _bump("fallback_nodeps")
+            return None
+        import ctypes
+        lib, handle, actual = ent
+
+        # 输出缓冲（反滤波目标）：原生层要求 (h, w, 3) 连续
+        e = _scratch_acquire(expect, "scratch")
+        rc = lib.libdeflate_zlib_decompress_ex(
+            ctypes.c_void_p(handle), idat, len(idat),
+            e.ctypes.data_as(ctypes.c_void_p), expect, None, ctypes.byref(actual))
+        if rc != 0 or actual.value != expect:
+            _bump("fallback_inflate_rc%d" % rc)
+            _bump("bytes_in", len(idat))
+            return None
+        _bump("bytes_in", len(idat))
+
+        out = np.empty((h, w, 3), dtype=np.uint8)
+        try:
+            u = _NATIVE.unfilter_to_rgb(e[:expect], out)
+        except Exception as ex:                        # noqa: BLE001
+            _bump("fallback_unfilter_exc")
+            _bump("unfilter_exc_%s" % type(ex).__name__)
+            return None
+        if u != 0:
+            _bump("fallback_unfilter_%d" % u)
+            return None
+        _bump("ok")
+        _bump("pixels", w * h)
+        _bump("bytes_out", expect)
+        return out
+
+    # ---------------- C 层开环剖析路径（纯 C inflate + 分列 unfilter + RGBA->RGB） ----------------
+    nat = _load_native()
+    t_p0 = nat.prof_now()
     info = _parse_ihdr(data)
     if info is None:
+        nat.prof_record(ST_PNG_PARSE, nat.prof_now() - t_p0, len(data), 0)
         _bump("fallback_badheader")
         return None
     w, h, depth, ctype, interlace = info
     if depth != 8:
+        nat.prof_record(ST_PNG_PARSE, nat.prof_now() - t_p0, len(data), 0)
         _bump("fallback_depth%d" % depth)
         return None
     if ctype not in _SUPPORTED_CT:
+        nat.prof_record(ST_PNG_PARSE, nat.prof_now() - t_p0, len(data), 0)
         _bump("fallback_ctype%d" % ctype)
         return None
-    if ctype not in _BYPASS_CT:                    # 见 _BYPASS_CT：不值得开旁路的档
+    if ctype not in _BYPASS_CT:
+        nat.prof_record(ST_PNG_PARSE, nat.prof_now() - t_p0, len(data), 0)
         _bump("skip_ctype%d" % ctype)
         return None
     if interlace != 0:
+        nat.prof_record(ST_PNG_PARSE, nat.prof_now() - t_p0, len(data), 0)
         _bump("fallback_interlaced")
         return None
-    if not _load_native() or not _load_libdeflate():
+    if not nat or not _load_libdeflate():
+        nat.prof_record(ST_PNG_PARSE, nat.prof_now() - t_p0, len(data), 0)
         _bump("fallback_nodeps")
         return None
     idat, has_trns = _idat_and_flags(data)
     if not idat:
+        nat.prof_record(ST_PNG_PARSE, nat.prof_now() - t_p0, len(data), 0)
         _bump("fallback_noidat")
         return None
     if has_trns:
-        # RGB + tRNS：libpng/OpenCV 会做 tRNS→alpha 展开，为稳妥直接回退
+        nat.prof_record(ST_PNG_PARSE, nat.prof_now() - t_p0, len(data), 0)
         _bump("fallback_trns")
         return None
-
     channels = 4 if ctype == _CT_RGBA else 3
     expect = h * (w * channels + 1)
     if expect <= 0 or expect > (1 << 31):
+        nat.prof_record(ST_PNG_PARSE, nat.prof_now() - t_p0, len(data), 0)
         _bump("fallback_toobig")
         return None
-    ent = _ensure_handle()
-    if ent is None:
+    nat.prof_record(ST_PNG_PARSE, nat.prof_now() - t_p0, len(data), len(idat))
+
+    t_g0 = nat.prof_now()
+    ch = _ensure_c_handle()
+    if ch is None:
+        nat.prof_record(ST_PNG_BYPASS_GLUE, nat.prof_now() - t_g0, 0, 0)
         _bump("fallback_nodeps")
         return None
-    import ctypes
-    lib, handle, actual = ent
-
-    # 输出缓冲（反滤波目标）：原生层要求 (h, w, 3) 连续
     e = _scratch_acquire(expect, "scratch")
-    rc = lib.libdeflate_zlib_decompress_ex(
-        ctypes.c_void_p(handle), idat, len(idat),
-        e.ctypes.data_as(ctypes.c_void_p), expect, None, ctypes.byref(actual))
-    if rc != 0 or actual.value != expect:
-        _bump("fallback_inflate_rc%d" % rc)
-        _bump("bytes_in", len(idat))
-        return None
-    _bump("bytes_in", len(idat))
-
     out = np.empty((h, w, 3), dtype=np.uint8)
+    nat.prof_record(ST_PNG_BYPASS_GLUE, nat.prof_now() - t_g0, expect, out.nbytes)
+
+    _bump("bytes_in", len(idat))
     try:
-        u = _NATIVE.unfilter_to_rgb(e[:expect], out)
-    except Exception as ex:                        # noqa: BLE001
+        rc, ao = nat.inflate_and_unfilter_rgb(ch, idat, e, out, channels)
+    except Exception as ex:
         _bump("fallback_unfilter_exc")
         _bump("unfilter_exc_%s" % type(ex).__name__)
         return None
-    if u != 0:
-        _bump("fallback_unfilter_%d" % u)
+    if rc == -10:
+        _bump("fallback_nodeps")
+        return None
+    if rc == -11:
+        _bump("fallback_inflate_rc11")
+        route_bump("png_bypass_inflate_fail")
+        return None
+    if rc != 0:
+        _bump("fallback_unfilter_%d" % rc)
         return None
     _bump("ok")
     _bump("pixels", w * h)

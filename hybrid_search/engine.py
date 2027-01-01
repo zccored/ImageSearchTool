@@ -181,61 +181,111 @@ class HybridEngine:
             raise FileExistsError(
                 f"索引 {prefix}.* 已存在；请加 --force 重建，或用 add 增量入库")
         start = time.time()
-        # 帧交错追踪：默认关闭（None）。开启时每张仅多几次 perf_counter，不改流水线。
-        self._trace = [] if os.environ.get("HERMES_TRACE") == "1" else None
-        self._trace_last_end = 0.0
+        c_prof_on = (os.environ.get("IMAGE_SEARCH_C_PROF") == "1")
+        c_prof_json = os.environ.get("IMAGE_SEARCH_PROF_JSON", "").strip()
+        _pf_mod = None
+        _t_build0 = time.perf_counter() if c_prof_on else 0.0
+        _extract_init_s = 0.0
+        _collect_s = 0.0
+        if c_prof_on:
+            from . import png_fast as _pf_mod
+            _pf_mod.reset_stats()
+            _pf_mod.prof_reset()
+            _pf_mod.prof_configure(True)
+        try:
+            # 帧交错追踪：默认关闭（None）。开启时每张仅多几次 perf_counter，不改流水线。
+            self._trace = [] if os.environ.get("HERMES_TRACE") == "1" else None
+            self._trace_last_end = 0.0
 
-        if paths is None:
-            if not img_dir:
-                raise ValueError("需要 img_dir 或 paths 之一")
-            paths = collect_images(img_dir, self.cfg.extensions, limit=limit)
-        elif limit is not None and limit > 0:
-            paths = paths[:limit]
+            _tc0 = time.perf_counter() if c_prof_on else 0.0
+            if paths is None:
+                if not img_dir:
+                    raise ValueError("需要 img_dir 或 paths 之一")
+                paths = collect_images(img_dir, self.cfg.extensions, limit=limit)
+            elif limit is not None and limit > 0:
+                paths = paths[:limit]
+            if c_prof_on:
+                _collect_s = time.perf_counter() - _tc0
+                _pf_mod.route_set("scanned_files", len(paths))
 
-        self._active_prefix = prefix
-        self._active_db_root = _resolve_db_root(prefix, img_dir, paths)
-        self._prep_cache = self._make_prep_cache(prefix)
-        has_fine = False
-        feat_dim = None
-        if self.cfg.store_fine:
-            # 融合建库：单遍解码 + 解码线程并行产出两类特征
-            self._get_extractor()            # 提前初始化模型（错误尽早暴露）
-            fused_prog = self._fused_cb(progress)
-            ok, feats = self._fused_ingest(paths, progress=fused_prog,
-                                           frame_sink=frame_sink)
-            if feats is None or len(ok) == 0:
-                raise RuntimeError(
-                    "没有可入库的图片（检查目录、扩展名或图片完整性）")
-            if ok != self.coarse.paths:
-                raise RuntimeError(
-                    "融合建库内部顺序不一致（粗筛与精排结果集错位），请联系排查")
-            n_done = len(ok)
-            LOGGER.info("特征提取完成：%d 张（粗筛指纹 + ResNet 特征，单遍解码）",
-                        n_done)
-            _phase(progress, n_done, n_done, "save")   # 明确的阶段边界
-            files.save_fine(self.coarse.paths, feats,
-                            sidecar=self._storage == "sidecar")
-            self._keep_fine(feats)
-            has_fine = True
-            feat_dim = feats.shape[1]
-            n = self.coarse.size
-        else:
-            n = self.coarse.add_paths(
-                paths, progress=self._coarse_cb(progress),
-                frame_sink=_wrap_frame(frame_sink, "coarse"))
-            if n == 0:
-                raise RuntimeError(
-                    "没有可入库的图片（检查目录、扩展名或图片完整性）")
-            _phase(progress, n, n, "save")
+            self._active_prefix = prefix
+            self._active_db_root = _resolve_db_root(prefix, img_dir, paths)
+            self._prep_cache = self._make_prep_cache(prefix)
+            has_fine = False
+            feat_dim = None
+            if self.cfg.store_fine:
+                # 融合建库：单遍解码 + 解码线程并行产出两类特征
+                _te0 = time.perf_counter() if c_prof_on else 0.0
+                self._get_extractor()            # 提前初始化模型（错误尽早暴露）
+                if c_prof_on:
+                    _extract_init_s = time.perf_counter() - _te0
+                fused_prog = self._fused_cb(progress)
+                ok, feats = self._fused_ingest(paths, progress=fused_prog,
+                                               frame_sink=frame_sink)
+                if feats is None or len(ok) == 0:
+                    raise RuntimeError(
+                        "没有可入库的图片（检查目录、扩展名或图片完整性）")
+                if ok != self.coarse.paths:
+                    raise RuntimeError(
+                        "融合建库内部顺序不一致（粗筛与精排结果集错位），请联系排查")
+                n_done = len(ok)
+                LOGGER.info("特征提取完成：%d 张（粗筛指纹 + ResNet 特征，单遍解码）",
+                            n_done)
+                _phase(progress, n_done, n_done, "save")   # 明确的阶段边界
+                _ts0 = _pf_mod.prof_now() if c_prof_on else 0
+                files.save_fine(self.coarse.paths, feats,
+                                sidecar=self._storage == "sidecar")
+                self._keep_fine(feats)
+                has_fine = True
+                feat_dim = feats.shape[1]
+                n = self.coarse.size
+                self._save_all(files, has_fine=has_fine, feature_dim=feat_dim)
+                if c_prof_on:
+                    _pf_mod.prof_record(_pf_mod.ST_DISK_SAVE, _pf_mod.prof_now() - _ts0,
+                                        feats.nbytes, 0)
+            else:
+                n = self.coarse.add_paths(
+                    paths, progress=self._coarse_cb(progress),
+                    frame_sink=_wrap_frame(frame_sink, "coarse"))
+                if n == 0:
+                    raise RuntimeError(
+                        "没有可入库的图片（检查目录、扩展名或图片完整性）")
+                _phase(progress, n, n, "save")
+                _ts0 = _pf_mod.prof_now() if c_prof_on else 0
+                self._save_all(files, has_fine=has_fine, feature_dim=feat_dim)
+                if c_prof_on:
+                    _pf_mod.prof_record(_pf_mod.ST_DISK_SAVE, _pf_mod.prof_now() - _ts0, 0, 0)
 
-        self._save_all(files, has_fine=has_fine, feature_dim=feat_dim)
-        self._close_checkpoint()
-        _phase(progress, self.coarse.size, self.coarse.size, "done")
-        self._log_prep_cache()
-        LOGGER.info("索引构建完成：%d 张，耗时 %.1f s，输出前缀 %s.*",
-                    self.coarse.size, time.time() - start, prefix)
-        self._dump_trace(prefix)
-        return self.coarse.size
+            self._close_checkpoint()
+            _phase(progress, self.coarse.size, self.coarse.size, "done")
+            self._log_prep_cache()
+            LOGGER.info("索引构建完成：%d 张，耗时 %.1f s，输出前缀 %s.*",
+                        self.coarse.size, time.time() - start, prefix)
+            self._dump_trace(prefix)
+            return self.coarse.size
+        finally:
+            if c_prof_on and _pf_mod is not None:
+                build_wall_s = time.perf_counter() - _t_build0
+                snap = _pf_mod.prof_snapshot()
+                rc = _pf_mod.route_stats()
+                pstats = _pf_mod.stats()
+                rc["indexed_ok"] = self.coarse.size
+                _pf_mod.prof_configure(False)
+                if c_prof_json:
+                    import json as _json
+                    os.makedirs(os.path.dirname(os.path.abspath(c_prof_json)), exist_ok=True)
+                    rep = {
+                        "build_wall_s": round(build_wall_s, 6),
+                        "collect_images_s": round(_collect_s, 6),
+                        "extractor_init_s": round(_extract_init_s, 6),
+                        "init_and_overhead_s": round(_collect_s + _extract_init_s, 6),
+                        "qpc_freq": snap.get("qpc_freq", 0),
+                        "route_counts": rc,
+                        "png_fast_stats": pstats,
+                        "stages": snap.get("stages", {}),
+                    }
+                    with open(c_prof_json, "w", encoding="utf-8") as _fh:
+                        _json.dump(rep, _fh, ensure_ascii=False, indent=2)
 
     def add(self, prefix: str, img_dir: Optional[str] = None,
             paths: Optional[List[str]] = None, limit: Optional[int] = None,
@@ -459,12 +509,18 @@ class HybridEngine:
                                      seen_lock=_seen_lock)
 
         def on_batch(ok_paths, tensors, payloads):
+            from . import png_fast as _pf
+            _prof = _pf.prof_is_enabled()
             tr = getattr(self, "_trace", None)
             t_f0 = time.perf_counter() if tr is not None else 0.0
             wait = (t_f0 - getattr(self, "_trace_last_end", t_f0)) if tr is not None else 0.0
             with self.coarse.append_transaction():
                 # 去重后仅对新增图前向；任何失败均撤回本批粗筛追加。
+                _tcc0 = _pf.prof_now() if _prof else 0
                 accepted = self.coarse.add_results(ok_paths, payloads)
+                if _prof:
+                    _pf.prof_record(_pf.ST_COARSE_COMMIT, _pf.prof_now() - _tcc0,
+                                    len(ok_paths), 0)
                 keep = [i for i, a in enumerate(accepted) if a]
                 if not keep:
                     return [], None
@@ -557,6 +613,9 @@ class HybridEngine:
         torch_cache = bool(cache is not None and hasattr(cache, "put_async"))
 
         def prep(path):
+            from . import png_fast as _pf
+            prof = _pf.prof_is_enabled()
+            t_wt0 = _pf.prof_now() if prof else 0
             tr = getattr(self, "_trace", None)
             t_start = time.perf_counter() if tr is not None else 0.0
             fc = getattr(self, "_feature_cache", None)
@@ -567,8 +626,13 @@ class HybridEngine:
                     if rec is not None and rec.md5 and seen is not None:
                         with seen_lock:
                             if rec.md5 in seen:
+                                if prof:
+                                    _pf.route_bump("dedup_prefilter_skipped")
+                                    _pf.prof_record(_pf.ST_WORKER_TOTAL, _pf.prof_now() - t_wt0, 0, 0)
                                 return None, None
                             seen.add(rec.md5)
+                    if prof:
+                        _pf.prof_record(_pf.ST_WORKER_TOTAL, _pf.prof_now() - t_wt0, 0, 0)
                     return np.asarray(feat, dtype=np.float32), rec
             if cache is not None:
                 hit = cache.get(path)
@@ -577,36 +641,66 @@ class HybridEngine:
                     if (_rec is not None and seen is not None and _rec.md5):
                         with seen_lock:
                             if _rec.md5 in seen:
+                                if prof:
+                                    _pf.route_bump("dedup_prefilter_skipped")
+                                    _pf.prof_record(_pf.ST_WORKER_TOTAL, _pf.prof_now() - t_wt0, 0, 0)
                                 return None, None
                             seen.add(_rec.md5)
+                    if prof:
+                        _pf.prof_record(_pf.ST_WORKER_TOTAL, _pf.prof_now() - t_wt0, 0, 0)
                     return hit
             data = read_bytes(path)
             if data is None:
+                if prof:
+                    _pf.route_bump("decode_failed")
+                    _pf.prof_record(_pf.ST_WORKER_TOTAL, _pf.prof_now() - t_wt0, 0, 0)
                 return None, None
+            data_len = len(data)
             try:
                 # 内容去重预过滤：整文件 md5 提前算（本来也要算，只是挪到解码前），
                 # 同内容文件已成功入库过就直接返回，省掉解码+指纹+预处理整段。
-                md5 = hashlib.md5(data).hexdigest() if cfg.dedup else ""
+                if cfg.dedup:
+                    t_m0 = _pf.prof_now() if prof else 0
+                    md5 = hashlib.md5(data).hexdigest()
+                    if prof:
+                        _pf.prof_record(_pf.ST_MD5, _pf.prof_now() - t_m0, data_len, 0)
+                else:
+                    md5 = ""
                 if seen is not None and md5:
                     with seen_lock:
                         if md5 in seen:
+                            if prof:
+                                _pf.route_bump("dedup_prefilter_skipped")
+                                _pf.prof_record(_pf.ST_WORKER_TOTAL, _pf.prof_now() - t_wt0, data_len, 0)
                             return None, None
                 rgb = decode_rgb(data)
                 del data
                 t_dec = time.perf_counter() if tr is not None else 0.0
                 if rgb is None:
+                    if prof:
+                        _pf.route_bump("decode_failed")
+                        _pf.prof_record(_pf.ST_WORKER_TOTAL, _pf.prof_now() - t_wt0, data_len, 0)
                     return None, None
                 # A2：先统一降采样到 ≤2048 边长（重型图）再做后续所有处理，
                 # 避免对全尺寸像素分别做灰度转换/二值化/Resize：
                 #   大 PNG 130MP 一次 resize 后，gray/指纹/quad/tensor 全部
                 #   在 ~2048 空间进行（粗筛指纹与 ResNet 224 中心窗语义不变）
                 if rgb.shape[0] * rgb.shape[1] > _PRE_DOWNSCALE_PX:
+                    t_pd0 = _pf.prof_now() if prof else 0
+                    in_nb = rgb.nbytes
                     scale = _PRE_DOWNSCALE_SIDE / max(rgb.shape[:2])
                     rgb = cv2.resize(
                         rgb, (max(1, int(rgb.shape[1] * scale)),
                               max(1, int(rgb.shape[0] * scale))),
                         interpolation=cv2.INTER_AREA)
+                    if prof:
+                        _pf.prof_record(_pf.ST_PRE_DOWNSCALE, _pf.prof_now() - t_pd0,
+                                        in_nb, rgb.nbytes)
+                t_cv0 = _pf.prof_now() if prof else 0
                 gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+                if prof:
+                    _pf.prof_record(_pf.ST_CVTCOLOR, _pf.prof_now() - t_cv0,
+                                    rgb.nbytes, gray.nbytes)
                 binary, hu, fp = extract_binary_features(gray, cfg)
                 t_crs = time.perf_counter() if tr is not None else 0.0
                 if frame_sink is not None:
@@ -635,6 +729,8 @@ class HybridEngine:
                                t_dec - t_start, t_crs - t_dec, t_end - t_crs))
                     self._trace_last_end = t_end
                 if tensor is None:
+                    if prof:
+                        _pf.prof_record(_pf.ST_WORKER_TOTAL, _pf.prof_now() - t_wt0, data_len, 0)
                     return None, None
                 rec = CoarseRecord(path=path, md5=md5, hu=hu, fp=fp)
                 if seen is not None and md5:
@@ -645,8 +741,13 @@ class HybridEngine:
                 elif torch_cache and not isinstance(tensor, np.ndarray):
                     # 逐张 torch 预处理路径：张量已是 [3,224,224]，直接入队
                     cache.put_async(path, tensor, rec)
+                if prof:
+                    _pf.prof_record(_pf.ST_WORKER_TOTAL, _pf.prof_now() - t_wt0, data_len, 0)
                 return tensor, rec
             except Exception as e:  # noqa: BLE001 —— 单张失败不影响整体
+                if prof:
+                    _pf.route_bump("decode_failed")
+                    _pf.prof_record(_pf.ST_WORKER_TOTAL, _pf.prof_now() - t_wt0, data_len, 0)
                 LOGGER.debug("融合解码失败 %s: %r", path, e)
                 return None, None
 

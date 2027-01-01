@@ -333,10 +333,18 @@ def _safe_open(path: str) -> Optional[Image.Image]:
 # ---------------------------------------------------------------------------
 def read_bytes(path: str) -> Optional[bytes]:
     """一次性读入文件全部字节（失败返回 None）。"""
+    from . import png_fast as _pf
+    prof = _pf.prof_is_enabled()
+    t0 = _pf.prof_now() if prof else 0
     try:
         with open(path, "rb") as f:
-            return f.read()
+            data = f.read()
+        if prof:
+            _pf.prof_record(_pf.ST_FILE_READ, _pf.prof_now() - t0, len(data), 0)
+        return data
     except OSError as e:
+        if prof:
+            _pf.prof_record(_pf.ST_FILE_READ, _pf.prof_now() - t0, 0, 0)
         LOGGER.debug("读取失败 %s: %s", path, e)
         return None
 
@@ -783,45 +791,163 @@ def decode_rgb(data: bytes) -> Optional[np.ndarray]:
     """字节 -> RGB uint8 数组。
     PNG：默认 OpenCV/libpng 全尺寸（快 ~1.3x），Pillow 兜底；
     JPEG/WebP/BMP 大图走 cv2 域缩放。"""
+    from . import png_fast as _pf
+    prof = _pf.prof_is_enabled()
+    if not prof:
+        probe = _probe(data)
+        if probe is None:
+            LOGGER.debug("无法识别图像头")
+            return None
+        fmt, (w, h), _ = probe
+        if w * h > Image.MAX_IMAGE_PIXELS:
+            LOGGER.debug("超大图跳过: %dx%d 像素超过上限", w, h)
+            return None
+        if fmt == "PNG":
+            if _PNG_DECODER == "libdeflate":
+                arr = _decode_png_libdeflate(data, gray=False, probe=probe)
+                if arr is not None:
+                    return arr
+                arr = _decode_png_cv2(data, gray=False, probe=probe)   # 回退
+                if arr is not None:
+                    return arr
+            elif _PNG_DECODER == "libdeflate_compat":
+                arr = _decode_png_libdeflate_compat(data, gray=False, probe=probe)
+                if arr is not None:
+                    return arr
+                arr = _decode_png_cv2(data, gray=False, probe=probe)   # 回退
+                if arr is not None:
+                    return arr
+            elif _PNG_DECODER == "imagecodecs":
+                arr = _decode_png_imagecodecs(data, gray=False)
+                if arr is not None:
+                    return arr
+                arr = _decode_png_cv2(data, gray=False, probe=probe)
+                if arr is not None:
+                    return arr
+            elif _PNG_DECODER == "cv2":
+                arr = _decode_png_cv2(data, gray=False, probe=probe)
+                if arr is not None:
+                    return arr
+            return _decode_png(data, gray=False, probe=probe)
+        arr = _decode_opencv(data, gray=False, probe=probe)
+        if arr is not None:
+            return arr
+        return _pil_decoded(data, gray=False)
+
+    # ---------------- C 层开环剖析路径（严格区分纯旁路 / cv2 回退 / JPEG / 其他） ----------------
+    t_pr0 = _pf.prof_now()
     probe = _probe(data)
+    t_pr1 = _pf.prof_now()
     if probe is None:
+        _pf.prof_record(_pf.ST_OTHER_DECODE, t_pr1 - t_pr0, len(data), 0)
         LOGGER.debug("无法识别图像头")
         return None
-    fmt, (w, h), _ = probe
+    fmt, (w, h), _orient = probe
     if w * h > Image.MAX_IMAGE_PIXELS:
+        _pf.prof_record(_pf.ST_OTHER_DECODE, t_pr1 - t_pr0, len(data), 0)
         LOGGER.debug("超大图跳过: %dx%d 像素超过上限", w, h)
         return None
     if fmt == "PNG":
+        _pf.prof_record(_pf.ST_PNG_PARSE, t_pr1 - t_pr0, len(data), 0)
         if _PNG_DECODER == "libdeflate":
+            skip2_before = _pf.stats().get("skip_ctype2", 0)
             arr = _decode_png_libdeflate(data, gray=False, probe=probe)
             if arr is not None:
+                _pf.route_bump("png_pure_bypass_ok")
                 return arr
-            arr = _decode_png_cv2(data, gray=False, probe=probe)   # 回退
+            skip2_after = _pf.stats().get("skip_ctype2", 0)
+            t_fb0 = _pf.prof_now()
+            arr = _decode_png_cv2(data, gray=False, probe=probe)
+            if arr is None:
+                arr = _decode_png(data, gray=False, probe=probe)
+            _pf.prof_record(_pf.ST_PNG_CV2_FALLBACK, _pf.prof_now() - t_fb0,
+                            len(data), arr.nbytes if arr is not None else 0)
             if arr is not None:
-                return arr
-        elif _PNG_DECODER == "libdeflate_compat":
+                if skip2_after > skip2_before:
+                    _pf.route_bump("png_skip_ctype2")
+                else:
+                    _pf.route_bump("png_cv2_fallback_other")
+            return arr
+        t_fb0 = _pf.prof_now()
+        arr = None
+        if _PNG_DECODER == "libdeflate_compat":
             arr = _decode_png_libdeflate_compat(data, gray=False, probe=probe)
-            if arr is not None:
-                return arr
-            arr = _decode_png_cv2(data, gray=False, probe=probe)   # 回退
-            if arr is not None:
-                return arr
+            if arr is None:
+                arr = _decode_png_cv2(data, gray=False, probe=probe)
         elif _PNG_DECODER == "imagecodecs":
             arr = _decode_png_imagecodecs(data, gray=False)
-            if arr is not None:
-                return arr
-            arr = _decode_png_cv2(data, gray=False, probe=probe)
-            if arr is not None:
-                return arr
+            if arr is None:
+                arr = _decode_png_cv2(data, gray=False, probe=probe)
         elif _PNG_DECODER == "cv2":
             arr = _decode_png_cv2(data, gray=False, probe=probe)
-            if arr is not None:
-                return arr
-        return _decode_png(data, gray=False, probe=probe)
+        if arr is None:
+            arr = _decode_png(data, gray=False, probe=probe)
+        _pf.prof_record(_pf.ST_PNG_CV2_FALLBACK, _pf.prof_now() - t_fb0,
+                        len(data), arr.nbytes if arr is not None else 0)
+        if arr is not None:
+            _pf.route_bump("png_cv2_fallback_other")
+        return arr
+
+    # JPEG 或其他格式：probe 耗时归入对应格式桶，零漏计、零混入 PNG 旁路
+    if fmt == "JPEG":
+        _pf.prof_record(_pf.ST_JPEG_PROBE, t_pr1 - t_pr0, len(data), 0)
+        if _orient != 1:
+            _pf.route_bump("jpeg_exif_non1")
+        if data[-2:] != b"\xff\xd9":
+            _pf.route_bump("jpeg_missing_eoi")
+        raw_flag = _reduced_flag(w, h, False)
+        if raw_flag == cv2.IMREAD_COLOR:
+            _pf.route_bump("jpeg_scale_1_1")
+        elif raw_flag == cv2.IMREAD_REDUCED_COLOR_2:
+            _pf.route_bump("jpeg_scale_1_2")
+        elif raw_flag == cv2.IMREAD_REDUCED_COLOR_4:
+            _pf.route_bump("jpeg_scale_1_4")
+        elif raw_flag == cv2.IMREAD_REDUCED_COLOR_8:
+            _pf.route_bump("jpeg_scale_1_8")
+        flag, swap = _flag_maybe_rgb(raw_flag, False)
+        t_im0 = _pf.prof_now()
+        try:
+            arr = cv2.imdecode(np.frombuffer(data, np.uint8), flag)
+        except Exception:  # noqa: BLE001
+            arr = None
+        t_im1 = _pf.prof_now()
+        _pf.prof_record(_pf.ST_JPEG_IMDECODE, t_im1 - t_im0, len(data),
+                        arr.nbytes if arr is not None else 0)
+        if arr is not None:
+            if swap:
+                t_sw0 = _pf.prof_now()
+                arr = cv2.cvtColor(arr, cv2.COLOR_BGR2RGB)
+                _pf.prof_record(_pf.ST_JPEG_BGR_TO_RGB, _pf.prof_now() - t_sw0,
+                                arr.nbytes, arr.nbytes)
+            _pf.prof_record(_pf.ST_JPEG_DECODE, _pf.prof_now() - t_pr0,
+                            len(data), arr.nbytes)
+            _pf.route_bump("jpeg_cv2_ok")
+            return arr
+        t_pil0 = _pf.prof_now()
+        arr = _pil_decoded(data, gray=False)
+        t_pil1 = _pf.prof_now()
+        _pf.prof_record(_pf.ST_JPEG_PIL_FALLBACK, t_pil1 - t_pil0, len(data),
+                        arr.nbytes if arr is not None else 0)
+        _pf.prof_record(_pf.ST_JPEG_DECODE, t_pil1 - t_pr0, len(data),
+                        arr.nbytes if arr is not None else 0)
+        if arr is not None:
+            _pf.route_bump("jpeg_pil_fallback")
+        else:
+            _pf.route_bump("jpeg_decode_fail")
+        return arr
+
+    stage = _pf.ST_OTHER_DECODE
     arr = _decode_opencv(data, gray=False, probe=probe)
     if arr is not None:
+        _pf.prof_record(stage, _pf.prof_now() - t_pr0, len(data), arr.nbytes)
+        _pf.route_bump("other_fmt_ok")
         return arr
-    return _pil_decoded(data, gray=False)
+    arr = _pil_decoded(data, gray=False)
+    _pf.prof_record(stage, _pf.prof_now() - t_pr0, len(data),
+                    arr.nbytes if arr is not None else 0)
+    if arr is not None:
+        _pf.route_bump("other_fmt_ok")
+    return arr
 
 
 def load_gray(path: str) -> Optional[np.ndarray]:
