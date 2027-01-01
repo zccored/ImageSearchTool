@@ -1,0 +1,66 @@
+{
+  "gallery_root": "F:\\视频",
+  "total_jpeg_files": 25173,
+  "total_bytes": 80680125171,
+  "total_gib": 75.139,
+  "tiers_count": {
+    "1/1": 11784,
+    "1/2": 10561,
+    "1/4": 2799,
+    "1/8": 28
+  },
+  "tiers_pct": {
+    "1/1": 46.81,
+    "1/2": 41.95,
+    "1/4": 11.12,
+    "1/8": 0.11
+  },
+  "tiers_bytes_gib": {
+    "1/1": 7.989,
+    "1/2": 45.036,
+    "1/4": 21.824,
+    "1/8": 0.291
+  },
+  "tiers_pixels_pct": {
+    "1/1": 8.18,
+    "1/2": 54.39,
+    "1/4": 36.05,
+    "1/8": 1.37
+  },
+  "sof_encoding": {
+    "baseline_SOF0": 24068,
+    "progressive_SOF2": 1104
+  },
+  "sof_pct": {
+    "baseline_SOF0": 95.61,
+    "progressive_SOF2": 4.39
+  },
+  "subsampling": {
+    "4:4:4": 20200,
+    "gray": 258,
+    "4:2:0": 4111,
+    "4:2:2": 90,
+    "4:4:0": 513
+  },
+  "subsampling_pct": {
+    "4:2:0": 16.33,
+    "4:2:2": 0.36,
+    "4:4:0": 2.04,
+    "4:4:4": 80.24,
+    "gray": 1.02
+  },
+  "components": {
+    "1": 258,
+    "3": 24914
+  },
+  "exif_orientations": {
+    "1": 25172
+  },
+  "missing_eoi_count": 73,
+  "missing_eoi_cv2_ok": 69,
+  "missing_eoi_cv2_none": 4,
+  "unparsed_sof_count": 1,
+  "cmyk_4comp_count": 0,
+  "exif_non1_count": 0,
+  "exif_non1_sample": []
+}

@@ -1,0 +1,198 @@
+{
+  "b0_torch_ref_archive": "F:\\项目测试存档\\image-search-tests\\image-search_20270101-022543494_d2d8e80413017016835175647381d1dd26d1eb08d96bad5bca22ed78cf6e5f59",
+  "b0_torch_ref_commit": "d6e8fac454760bba682e5f621e2e650a70266b2b",
+  "battery": {
+    "percent": 100,
+    "power_plugged": true
+  },
+  "cpu_temp": {
+    "raw": "{\"Name\":\"\\\\_TZ.TZ01\",\"Temperature\":329}",
+    "source": "ThermalZoneInformation"
+  },
+  "created_utc": "2027-01-01T04:36:35.694498+00:00",
+  "disks": {
+    "C:\\": {
+      "free_gib": 157.69,
+      "total_gib": 349.42
+    },
+    "D:\\": {
+      "free_gib": 245.41,
+      "total_gib": 603.86
+    },
+    "F:\\": {
+      "free_gib": 51.29,
+      "total_gib": 953.87
+    }
+  },
+  "experiment": "EXP-S0B JPEG_DECODE sub-stage split, single-core ceiling & 20-thread stop-loss gate",
+  "git_branch": "bugfix/v3.5.2-beta-zccored-2027.01.01",
+  "git_head": "4c00399f930b90e154468d080e99f58309a3b361",
+  "gpu_idle": "NVIDIA GeForce RTX 4060 Laptop GPU, 610.88, 49, 13 %, 739 MiB, 8188 MiB, 5.83 W, 210 MHz",
+  "power_scheme": "鐢垫簮鏂规�� GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (楂樻�ц兘)",
+  "pre_s0b_ext_backup": "F:\\项目测试存档\\image-search-backups\\image-search_20270101-123638242_c8594f78ff5aa231f60d90319cc7257b8de7d0d34dd071f993d3d2c128ad85e1",
+  "pre_s0b_repo_backup": "D:\\code\\新的代码\\全栈图库管理器 v3.2bata\\image-search\\backups\\20270101T043635Z_exp-s0b-jpeg-split",
+  "project": "image-search",
+  "ram_avail_gib": 8.74,
+  "ram_total_gib": 15.73,
+  "target_process_counts": {
+    "NVIDIA Overlay.exe": 5
+  },
+  "top25_processes_by_rss": [
+    {
+      "name": "python.exe",
+      "pid": 22668,
+      "rss_mb": 390.9
+    },
+    {
+      "name": "Antigravity.exe",
+      "pid": 26116,
+      "rss_mb": 380.2
+    },
+    {
+      "name": "language_server.exe",
+      "pid": 8876,
+      "rss_mb": 322.8
+    },
+    {
+      "name": "MsMpEng.exe",
+      "pid": 5444,
+      "rss_mb": 302.8
+    },
+    {
+      "name": "explorer.exe",
+      "pid": 14544,
+      "rss_mb": 223.1
+    },
+    {
+      "name": "Taskmgr.exe",
+      "pid": 2912,
+      "rss_mb": 188.6
+    },
+    {
+      "name": "Antigravity.exe",
+      "pid": 16664,
+      "rss_mb": 178.0
+    },
+    {
+      "name": "TextInputHost.exe",
+      "pid": 10888,
+      "rss_mb": 162.2
+    },
+    {
+      "name": "Antigravity.exe",
+      "pid": 25532,
+      "rss_mb": 145.7
+    },
+    {
+      "name": "NVIDIA Overlay.exe",
+      "pid": 22296,
+      "rss_mb": 145.6
+    },
+    {
+      "name": "dwm.exe",
+      "pid": 2072,
+      "rss_mb": 132.0
+    },
+    {
+      "name": "StartMenuExperienceHost.exe",
+      "pid": 10272,
+      "rss_mb": 129.4
+    },
+    {
+      "name": "Antigravity.exe",
+      "pid": 26596,
+      "rss_mb": 126.8
+    },
+    {
+      "name": "PhoneExperienceHost.exe",
+      "pid": 19480,
+      "rss_mb": 120.7
+    },
+    {
+      "name": "SearchHost.exe",
+      "pid": 2172,
+      "rss_mb": 116.2
+    },
+    {
+      "name": "msedgewebview2.exe",
+      "pid": 17624,
+      "rss_mb": 108.5
+    },
+    {
+      "name": "Antigravity.exe",
+      "pid": 26488,
+      "rss_mb": 106.3
+    },
+    {
+      "name": "Antigravity.exe",
+      "pid": 26588,
+      "rss_mb": 92.6
+    },
+    {
+      "name": "Antigravity.exe",
+      "pid": 25908,
+      "rss_mb": 79.3
+    },
+    {
+      "name": "LockApp.exe",
+      "pid": 18740,
+      "rss_mb": 75.9
+    },
+    {
+      "name": "ShellExperienceHost.exe",
+      "pid": 19608,
+      "rss_mb": 75.8
+    },
+    {
+      "name": "nvcontainer.exe",
+      "pid": 13832,
+      "rss_mb": 74.3
+    },
+    {
+      "name": "TabTip.exe",
+      "pid": 18400,
+      "rss_mb": 72.8
+    },
+    {
+      "name": "NVIDIA Overlay.exe",
+      "pid": 22212,
+      "rss_mb": 69.1
+    },
+    {
+      "name": "Antigravity.exe",
+      "pid": 24820,
+      "rss_mb": 69.0
+    }
+  ],
+  "versions": {
+    "imagecodecs": "2026.8.16",
+    "imagecodecs_jpeg8": "libjpeg_turbo 3.2.0/8.0",
+    "imagecodecs_mozjpeg": "mozjpeg 4.1.5/8.0",
+    "libdeflate_dll": {
+      "bytes": 127843,
+      "path": "D:\\code\\新的代码\\全栈图库管理器 v3.2bata\\image-search\\hybrid_search\\native\\libdeflate.dll",
+      "sha256": "f727c6507b974461650b73fc215f37282e5df9ad24995642a553c9c5c7e7aef9"
+    },
+    "opencv": "4.11.0",
+    "opencv_jpeg_lines": [
+      "Dispatched code generation:  SSE4_1 SSE4_2 AVX FP16 AVX2",
+      "JPEG:                        build-libjpeg-turbo (ver 3.0.3-70)",
+      "SIMD Support Request:      YES",
+      "SIMD Support:              YES",
+      "PNG:                         build (ver 1.6.43)",
+      "SIMD Support Request:      YES",
+      "SIMD Support:              YES (Intel SSE)"
+    ],
+    "pillow": "10.1.0",
+    "pillow_libjpeg_turbo": "8.0",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "python": "3.12.0 (tags/v3.12.0:0fb18b0, Oct  2 2023, 13:03:39) [MSC v.1935 64 bit (AMD64)]",
+    "torch": "2.4.0+cu124",
+    "torch_cuda": "12.4",
+    "torchvision_jpeg8_dll": {
+      "bytes": 685840,
+      "path": "C:\\Users\\zc_cored\\AppData\\Local\\Programs\\Python\\Python312\\Lib\\site-packages\\torchvision\\jpeg8.dll",
+      "sha256": "54005247f4a9c7dd149ca17727850acf1b568b9a49588c29cab27747d05c688f"
+    }
+  }
+}

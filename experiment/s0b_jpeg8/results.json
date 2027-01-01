@@ -1,0 +1,581 @@
+{
+  "experiment": "EXP-S0B",
+  "verdict": "CLOSED_STOP_LOSS_BELOW_5PCT_GATE",
+  "summary": "Pure-C persistent-handle libjpeg-turbo 3.0.3 (J1) achieved 0 bit-diff, +11.15% single-core speedup, and -11.25% JPEG_DECODE in 20-thread mixed ABBA with zero PNG regression (-0.52% PNG core), eliminating the historical PyTurboJPEG +43% PNG regression. However, net 20-thread mixed build wall gain was only -1.06% median (CPU -2.17%; Amdahl ceiling on 29.93% worker share ≈ 3.37% worker), failing Gate C (<=-2.0%) and well below the 5% adoption gate.",
+  "gates": {
+    "Gate_A_correctness": "PASS (0 bit-diff on N=300 real, 74/74 anomalies safe fallback, 25/25 synthetic, EXIF 1..8, 12/12 trunc/corrupt, 1200/1200 20t stress)",
+    "Gate_B_single_core_5pct": "PASS (+11.15% aggregate, paired median +15.35%/+12.30%/+6.26%/+6.24%)",
+    "Gate_C_20t_mixed_net_gain": "FAIL (median delta_wall=-1.06%, delta_cpu=-2.17%, rounds=[-3.7, 1.17, -0.48, -1.64])",
+    "Full_library_build_triggered": false
+  },
+  "pre_s0b_repo_backup": "D:\\code\\新的代码\\全栈图库管理器 v3.2bata\\image-search\\backups\\20270101T043635Z_exp-s0b-jpeg-split",
+  "pre_s0b_ext_backup": "F:\\项目测试存档\\image-search-backups\\image-search_20270101-123638242_c8594f78ff5aa231f60d90319cc7257b8de7d0d34dd071f993d3d2c128ad85e1",
+  "census": {
+    "gallery_root": "F:\\视频",
+    "total_jpeg_files": 25173,
+    "total_bytes": 80680125171,
+    "total_gib": 75.139,
+    "tiers_count": {
+      "1/1": 11784,
+      "1/2": 10561,
+      "1/4": 2799,
+      "1/8": 28
+    },
+    "tiers_pct": {
+      "1/1": 46.81,
+      "1/2": 41.95,
+      "1/4": 11.12,
+      "1/8": 0.11
+    },
+    "tiers_bytes_gib": {
+      "1/1": 7.989,
+      "1/2": 45.036,
+      "1/4": 21.824,
+      "1/8": 0.291
+    },
+    "tiers_pixels_pct": {
+      "1/1": 8.18,
+      "1/2": 54.39,
+      "1/4": 36.05,
+      "1/8": 1.37
+    },
+    "sof_encoding": {
+      "baseline_SOF0": 24068,
+      "progressive_SOF2": 1104
+    },
+    "sof_pct": {
+      "baseline_SOF0": 95.61,
+      "progressive_SOF2": 4.39
+    },
+    "subsampling": {
+      "4:4:4": 20200,
+      "gray": 258,
+      "4:2:0": 4111,
+      "4:2:2": 90,
+      "4:4:0": 513
+    },
+    "subsampling_pct": {
+      "4:2:0": 16.33,
+      "4:2:2": 0.36,
+      "4:4:0": 2.04,
+      "4:4:4": 80.24,
+      "gray": 1.02
+    },
+    "components": {
+      "1": 258,
+      "3": 24914
+    },
+    "exif_orientations": {
+      "1": 25172
+    },
+    "missing_eoi_count": 73,
+    "missing_eoi_cv2_ok": 69,
+    "missing_eoi_cv2_none": 4,
+    "unparsed_sof_count": 1,
+    "cmyk_4comp_count": 0,
+    "exif_non1_count": 0,
+    "exif_non1_sample": []
+  },
+  "substage_split_all": {
+    "n": 300,
+    "JPEG_DECODE_s": 10.368991,
+    "JPEG_PROBE_s": 0.027937,
+    "JPEG_IMDECODE_s": 10.174557,
+    "JPEG_BGR_TO_RGB_s": 0.162652,
+    "JPEG_PIL_FALLBACK_s": 0.0,
+    "route_counts": {
+      "jpeg_scale_1_4": 32,
+      "jpeg_cv2_ok": 300,
+      "jpeg_scale_1_2": 115,
+      "jpeg_scale_1_1": 145,
+      "jpeg_missing_eoi": 10,
+      "jpeg_scale_1_8": 8
+    },
+    "JPEG_PROBE_pct": 0.27,
+    "JPEG_IMDECODE_pct": 98.12,
+    "JPEG_BGR_TO_RGB_pct": 1.57,
+    "JPEG_PIL_FALLBACK_pct": 0.0
+  },
+  "substage_split_by_tier": {
+    "1/1": {
+      "n": 145,
+      "JPEG_DECODE_s": 1.139868,
+      "JPEG_PROBE_s": 0.009789,
+      "JPEG_IMDECODE_s": 1.128738,
+      "JPEG_BGR_TO_RGB_s": 0.0,
+      "JPEG_PIL_FALLBACK_s": 0.0,
+      "route_counts": {
+        "jpeg_scale_1_1": 145,
+        "jpeg_cv2_ok": 145,
+        "jpeg_missing_eoi": 10
+      },
+      "JPEG_PROBE_pct": 0.86,
+      "JPEG_IMDECODE_pct": 99.02,
+      "JPEG_BGR_TO_RGB_pct": 0.0,
+      "JPEG_PIL_FALLBACK_pct": 0.0
+    },
+    "1/2": {
+      "n": 115,
+      "JPEG_DECODE_s": 5.433848,
+      "JPEG_PROBE_s": 0.012365,
+      "JPEG_IMDECODE_s": 5.293165,
+      "JPEG_BGR_TO_RGB_s": 0.126593,
+      "JPEG_PIL_FALLBACK_s": 0.0,
+      "route_counts": {
+        "jpeg_scale_1_2": 115,
+        "jpeg_cv2_ok": 115
+      },
+      "JPEG_PROBE_pct": 0.23,
+      "JPEG_IMDECODE_pct": 97.41,
+      "JPEG_BGR_TO_RGB_pct": 2.33,
+      "JPEG_PIL_FALLBACK_pct": 0.0
+    },
+    "1/4": {
+      "n": 32,
+      "JPEG_DECODE_s": 2.883586,
+      "JPEG_PROBE_s": 0.003952,
+      "JPEG_IMDECODE_s": 2.852278,
+      "JPEG_BGR_TO_RGB_s": 0.02688,
+      "JPEG_PIL_FALLBACK_s": 0.0,
+      "route_counts": {
+        "jpeg_scale_1_4": 32,
+        "jpeg_cv2_ok": 32
+      },
+      "JPEG_PROBE_pct": 0.14,
+      "JPEG_IMDECODE_pct": 98.91,
+      "JPEG_BGR_TO_RGB_pct": 0.93,
+      "JPEG_PIL_FALLBACK_pct": 0.0
+    },
+    "1/8": {
+      "n": 8,
+      "JPEG_DECODE_s": 0.956916,
+      "JPEG_PROBE_s": 0.000657,
+      "JPEG_IMDECODE_s": 0.949645,
+      "JPEG_BGR_TO_RGB_s": 0.006488,
+      "JPEG_PIL_FALLBACK_s": 0.0,
+      "route_counts": {
+        "jpeg_scale_1_8": 8,
+        "jpeg_cv2_ok": 8
+      },
+      "JPEG_PROBE_pct": 0.07,
+      "JPEG_IMDECODE_pct": 99.24,
+      "JPEG_BGR_TO_RGB_pct": 0.68,
+      "JPEG_PIL_FALLBACK_pct": 0.0
+    }
+  },
+  "single_core_all_300": [
+    {
+      "name": "J0_cv2_current",
+      "n": 300,
+      "passes": 7,
+      "med_s": 10.280934,
+      "p90_s": 10.33254,
+      "max_s": 10.367108,
+      "ms_per_img": 34.27,
+      "in_mb_s": 87.25,
+      "out_mp_s": 55.06,
+      "speedup_vs_j0_pct": 0.0
+    },
+    {
+      "name": "J0_cv2_imdecode_only",
+      "n": 300,
+      "passes": 7,
+      "med_s": 10.255073,
+      "p90_s": 10.272729,
+      "max_s": 10.302338,
+      "ms_per_img": 34.184,
+      "in_mb_s": 87.47,
+      "out_mp_s": 55.2,
+      "speedup_vs_j0_pct": 0.25
+    },
+    {
+      "name": "J0b_fast_probe_cv2",
+      "n": 300,
+      "passes": 7,
+      "med_s": 10.2867,
+      "p90_s": 10.330693,
+      "max_s": 10.343828,
+      "ms_per_img": 34.289,
+      "in_mb_s": 87.2,
+      "out_mp_s": 55.03,
+      "speedup_vs_j0_pct": -0.06
+    },
+    {
+      "name": "J1_c_persistent_jpeg8_303",
+      "n": 300,
+      "passes": 7,
+      "med_s": 9.249736,
+      "p90_s": 9.267588,
+      "max_s": 9.27499,
+      "ms_per_img": 30.832,
+      "in_mb_s": 96.97,
+      "out_mp_s": 61.2,
+      "speedup_vs_j0_pct": 11.15
+    },
+    {
+      "name": "J1_c_persist_nocopy_diag",
+      "n": 300,
+      "passes": 7,
+      "med_s": 8.874823,
+      "p90_s": 8.910032,
+      "max_s": 8.9506,
+      "ms_per_img": 29.583,
+      "in_mb_s": 101.07,
+      "out_mp_s": 63.79,
+      "speedup_vs_j0_pct": 15.84
+    },
+    {
+      "name": "J1_per_call_init_destroy_diag",
+      "n": 300,
+      "passes": 7,
+      "med_s": 9.21559,
+      "p90_s": 9.307644,
+      "max_s": 9.31686,
+      "ms_per_img": 30.719,
+      "in_mb_s": 97.33,
+      "out_mp_s": 61.43,
+      "speedup_vs_j0_pct": 11.56
+    },
+    {
+      "name": "J2_pil_draft_dct",
+      "n": 300,
+      "passes": 7,
+      "med_s": 12.3,
+      "p90_s": 12.383638,
+      "max_s": 12.404319,
+      "ms_per_img": 41.0,
+      "in_mb_s": 72.93,
+      "out_mp_s": 46.02,
+      "speedup_vs_j0_pct": -16.42
+    }
+  ],
+  "single_core_tier_1_1": [
+    {
+      "name": "J0_cv2_current_t1",
+      "n": 145,
+      "passes": 7,
+      "med_s": 1.151669,
+      "p90_s": 1.158317,
+      "max_s": 1.16615,
+      "ms_per_img": 7.943,
+      "in_mb_s": 72.21,
+      "out_mp_s": 167.15,
+      "speedup_vs_j0_t1_pct": 0.0
+    },
+    {
+      "name": "J1_c_persistent_jpeg8_303_t1",
+      "n": 145,
+      "passes": 7,
+      "med_s": 1.0214,
+      "p90_s": 1.039555,
+      "max_s": 1.041278,
+      "ms_per_img": 7.044,
+      "in_mb_s": 81.41,
+      "out_mp_s": 188.46,
+      "speedup_vs_j0_t1_pct": 12.75
+    },
+    {
+      "name": "J3_ic_jpeg8_320_t1",
+      "n": 145,
+      "passes": 7,
+      "med_s": 0.975197,
+      "p90_s": 0.987382,
+      "max_s": 0.987996,
+      "ms_per_img": 6.725,
+      "in_mb_s": 85.27,
+      "out_mp_s": 197.39,
+      "speedup_vs_j0_t1_pct": 18.1
+    },
+    {
+      "name": "J4_ic_mozjpeg_415_t1",
+      "n": 145,
+      "passes": 7,
+      "med_s": 0.968401,
+      "p90_s": 0.978699,
+      "max_s": 0.98018,
+      "ms_per_img": 6.679,
+      "in_mb_s": 85.87,
+      "out_mp_s": 198.78,
+      "speedup_vs_j0_t1_pct": 18.92
+    },
+    {
+      "name": "J5_tv_cpu_jpeg8_303_t1",
+      "n": 145,
+      "passes": 7,
+      "med_s": 0.942945,
+      "p90_s": 0.948234,
+      "max_s": 0.950742,
+      "ms_per_img": 6.503,
+      "in_mb_s": 88.19,
+      "out_mp_s": 204.14,
+      "speedup_vs_j0_t1_pct": 22.14
+    },
+    {
+      "name": "J5_tv_nvjpeg_cuda_t1_diag",
+      "n": 145,
+      "passes": 7,
+      "med_s": 1.707254,
+      "p90_s": 1.726987,
+      "max_s": 1.776732,
+      "ms_per_img": 11.774,
+      "in_mb_s": 48.71,
+      "out_mp_s": 112.75,
+      "speedup_vs_j0_t1_pct": -32.54
+    }
+  ],
+  "paired_ratio_by_tier": {
+    "1/1": {
+      "n": 145,
+      "median_ratio": 1.1535,
+      "pct_gain": 15.35
+    },
+    "1/2": {
+      "n": 115,
+      "median_ratio": 1.123,
+      "pct_gain": 12.3
+    },
+    "1/4": {
+      "n": 32,
+      "median_ratio": 1.0626,
+      "pct_gain": 6.26
+    },
+    "1/8": {
+      "n": 8,
+      "median_ratio": 1.0624,
+      "pct_gain": 6.24
+    }
+  },
+  "mixed_600_abba": {
+    "n_mixed": 600,
+    "n_png": 224,
+    "n_jpg": 376,
+    "rounds": 4,
+    "delta_wall_pct_median": -1.06,
+    "delta_cpu_pct_median": -2.17,
+    "delta_jpeg_pct_median": -11.25,
+    "delta_png_core_pct_median": -0.52,
+    "delta_wall_pct_rounds": [
+      -3.7,
+      1.17,
+      -0.48,
+      -1.64
+    ],
+    "delta_cpu_pct_rounds": [
+      -1.9,
+      -3.68,
+      -2.3,
+      -2.04
+    ],
+    "delta_jpeg_pct_rounds": [
+      -6.98,
+      -12.24,
+      -10.26,
+      -13.43
+    ],
+    "delta_png_core_pct_rounds": [
+      3.42,
+      -0.07,
+      -0.98,
+      -3.12
+    ],
+    "index_parity_r1": {
+      "n_cv2": 600,
+      "n_j1": 600,
+      "paths_eq": true,
+      "md5s_eq": true,
+      "fp_bit_diff": 0,
+      "hu_max_diff": 0.0,
+      "fine_cos_min": 0.9999997615814209
+    }
+  },
+  "correctness_summary": {
+    "part_a_real_300": {
+      "J0b_fast_probe_cv2": {
+        "hit": 300,
+        "fb": 0,
+        "ok": 300,
+        "mismatch": 0,
+        "max_diff": 0,
+        "fb_reasons": {}
+      },
+      "J1_persistent_jpeg8": {
+        "hit": 290,
+        "fb": 10,
+        "ok": 300,
+        "mismatch": 0,
+        "max_diff": 0,
+        "fb_reasons": {
+          "11": 10
+        }
+      },
+      "J2_pil_draft_dct": {
+        "hit": 290,
+        "fb": 10,
+        "ok": 220,
+        "mismatch": 80,
+        "max_diff": 0,
+        "fb_reasons": {
+          "fb_eoi": 10
+        }
+      },
+      "J3_ic_jpeg8_320_t1": {
+        "hit": 145,
+        "fb": 0,
+        "ok": 145,
+        "mismatch": 0,
+        "max_diff": 0,
+        "fb_reasons": {}
+      },
+      "J4_ic_mozjpeg_415_t1": {
+        "hit": 145,
+        "fb": 0,
+        "ok": 145,
+        "mismatch": 0,
+        "max_diff": 0,
+        "fb_reasons": {}
+      }
+    },
+    "part_a_real_anomalies": {
+      "total": 74,
+      "cv2_ok": 69,
+      "cv2_none": 5,
+      "j1_hit": 0,
+      "j1_fb": 74,
+      "j1_mismatch": 0,
+      "j1_cv2_none_j1_decoded": 0,
+      "fb_reasons": {
+        "11": 74
+      }
+    },
+    "part_b_synthetic": {
+      "total": 25,
+      "hit_exact": 24,
+      "fb_cv2": 1,
+      "mismatch": 0
+    },
+    "part_c_exif_mismatches": 0,
+    "part_d_corrupt_trunc_bad": 0,
+    "part_e_20t_stress": {
+      "decodes": 1200,
+      "elapsed_s": 3.939,
+      "mismatches": 0
+    }
+  },
+  "post_verification": [
+    {
+      "name": "01_compileall",
+      "rc": 0,
+      "log": "F:\\项目测试存档\\image-search-tests\\image-search_20270101-123643524_924e14130132e145b7bd4d702c01cabfffc80bc41a3d8052b4b76b1ecf7ce0f5\\post_verification\\01_compileall.log"
+    },
+    {
+      "name": "02_verify_p0_rework",
+      "rc": 0,
+      "log": "F:\\项目测试存档\\image-search-tests\\image-search_20270101-123643524_924e14130132e145b7bd4d702c01cabfffc80bc41a3d8052b4b76b1ecf7ce0f5\\post_verification\\02_verify_p0_rework.log"
+    },
+    {
+      "name": "03_verify_cli_defaults",
+      "rc": 0,
+      "log": "F:\\项目测试存档\\image-search-tests\\image-search_20270101-123643524_924e14130132e145b7bd4d702c01cabfffc80bc41a3d8052b4b76b1ecf7ce0f5\\post_verification\\03_verify_cli_defaults.log"
+    },
+    {
+      "name": "04_verify_phase_events",
+      "rc": 0,
+      "log": "F:\\项目测试存档\\image-search-tests\\image-search_20270101-123643524_924e14130132e145b7bd4d702c01cabfffc80bc41a3d8052b4b76b1ecf7ce0f5\\post_verification\\04_verify_phase_events.log"
+    },
+    {
+      "name": "05_verify_web_gui",
+      "rc": 0,
+      "log": "F:\\项目测试存档\\image-search-tests\\image-search_20270101-123643524_924e14130132e145b7bd4d702c01cabfffc80bc41a3d8052b4b76b1ecf7ce0f5\\post_verification\\05_verify_web_gui.log"
+    }
+  ],
+  "sha_table": [
+    {
+      "rel_path": "devtools/build_native.py",
+      "changed_in_s0b": false,
+      "before_bytes": 4579,
+      "after_bytes": 4579,
+      "before_sha256": "79005eb2d0698c4f7e00125090ac1cc18bb1abdef2e47d8a615ce2dc73af95f0",
+      "after_sha256": "79005eb2d0698c4f7e00125090ac1cc18bb1abdef2e47d8a615ce2dc73af95f0"
+    },
+    {
+      "rel_path": "hybrid_search/coarse.py",
+      "changed_in_s0b": false,
+      "before_bytes": 27179,
+      "after_bytes": 27179,
+      "before_sha256": "52ec7cb05bc20a022eef4e0eb24c7f19f3abe3b0622637b9d7d25b3bb82cc349",
+      "after_sha256": "52ec7cb05bc20a022eef4e0eb24c7f19f3abe3b0622637b9d7d25b3bb82cc349"
+    },
+    {
+      "rel_path": "hybrid_search/engine.py",
+      "changed_in_s0b": false,
+      "before_bytes": 56356,
+      "after_bytes": 56356,
+      "before_sha256": "52b85cb493146cbeb030ac971344dc1de82b2b2e104391542d0d9d2b2beb4d6c",
+      "after_sha256": "52b85cb493146cbeb030ac971344dc1de82b2b2e104391542d0d9d2b2beb4d6c"
+    },
+    {
+      "rel_path": "hybrid_search/fine.py",
+      "changed_in_s0b": false,
+      "before_bytes": 35664,
+      "after_bytes": 35664,
+      "before_sha256": "c0400c9024e0bcf302dc7dfe8651ceefaf8dfbbca2ee2a3d40d9ab8cd9940490",
+      "after_sha256": "c0400c9024e0bcf302dc7dfe8651ceefaf8dfbbca2ee2a3d40d9ab8cd9940490"
+    },
+    {
+      "rel_path": "hybrid_search/io_utils.py",
+      "changed_in_s0b": true,
+      "before_bytes": 40530,
+      "after_bytes": 42544,
+      "before_sha256": "042b3438f0a114044f7e6e28e83de4a504fad6274d0aac562901fd935d633782",
+      "after_sha256": "1f7c9a617acb76cf0460e2a90b6309d60fec49dde2a368b8717cbba2ec3a529d"
+    },
+    {
+      "rel_path": "hybrid_search/native/_pngfast.cp312-win_amd64.pyd",
+      "changed_in_s0b": true,
+      "before_bytes": 375199,
+      "after_bytes": 375199,
+      "before_sha256": "d8ecee4849410edfb161d20245cbe679ff03e061fd9389604f181822e38ccdd0",
+      "after_sha256": "ed59cdb4c4d2c497077dca1e7c1f8e4fa247de11ec52aded6554026323126bb9"
+    },
+    {
+      "rel_path": "hybrid_search/native/_pngfast.pyx",
+      "changed_in_s0b": true,
+      "before_bytes": 11742,
+      "after_bytes": 11829,
+      "before_sha256": "09f4d25a4435baf2bb8eacf32ecdf6a7842e865a10e05fde2679bddfa69bbc8c",
+      "after_sha256": "2aa2548edb8ad8df2a2beb5e9df1f80e2fe9a79449a5bfc69024d242c7457d2d"
+    },
+    {
+      "rel_path": "hybrid_search/native/libdeflate.dll",
+      "changed_in_s0b": false,
+      "before_bytes": 127843,
+      "after_bytes": 127843,
+      "before_sha256": "f727c6507b974461650b73fc215f37282e5df9ad24995642a553c9c5c7e7aef9",
+      "after_sha256": "f727c6507b974461650b73fc215f37282e5df9ad24995642a553c9c5c7e7aef9"
+    },
+    {
+      "rel_path": "hybrid_search/native/png_filter_simd.c",
+      "changed_in_s0b": false,
+      "before_bytes": 19254,
+      "after_bytes": 19254,
+      "before_sha256": "c22f920670c3a5a68fedc7c3dd31c758b708147008742130dd16629465b20f7e",
+      "after_sha256": "c22f920670c3a5a68fedc7c3dd31c758b708147008742130dd16629465b20f7e"
+    },
+    {
+      "rel_path": "hybrid_search/native/png_filter_simd.h",
+      "changed_in_s0b": true,
+      "before_bytes": 3272,
+      "after_bytes": 3407,
+      "before_sha256": "ed9943d1a98ff5ea5764b9febc99e1b5204aa95f55eac1f99b3684f635aaa232",
+      "after_sha256": "3edf17c56fd11f1133d238e07ec7ba449c146062d699ff58083563a8ef71ddae"
+    },
+    {
+      "rel_path": "hybrid_search/png_fast.py",
+      "changed_in_s0b": true,
+      "before_bytes": 25638,
+      "after_bytes": 25729,
+      "before_sha256": "5cb77f62b438b8242106283263f6b95c2cf29dcd5a932960017d98c9d9fd2967",
+      "after_sha256": "115472cce56ccd091162114209068873706713cda31870bd615e43124e128eee"
+    }
+  ]
+}
